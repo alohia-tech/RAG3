@@ -1,27 +1,27 @@
 # Core
-fastapi==0.115.9
-uvicorn[standard]==0.32.1
-pydantic==2.11.7
-pydantic-settings==2.5.0
-python-dotenv==1.0.1
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+python-dotenv
 
 # Database
-supabase==2.34.3
+supabase
 
 # LLM & Embeddings
-openai==1.60.1
-google-generativeai==0.8.3
+openai
+google-generativeai
 
 # Document Processing
-docling==2.159.0
+docling
 
 # Observability
-langsmith==0.1.100
+langsmith
 
 # Testing
-pytest==8.3.4
-pytest-asyncio==0.24.0
+pytest
+pytest-asyncio
 
 # Utilities
-python-multipart==0.0.9
-email-validator==2.1.1
+python-multipart
+email-validator
