@@ -1,0 +1,28 @@
+# Core
+fastapi==0.115.9
+uvicorn[standard]==0.32.1
+pydantic==2.10.4
+python-dotenv==1.0.1
+
+# Database
+supabase==2.10.3
+postgrest-py==0.16.4
+postgres-py==0.1.2
+
+# LLM & Embeddings
+openai==1.60.1
+google-generativeai==0.8.3
+cohere==7.4.0
+
+# Document Processing
+docling==2.159.0
+
+# Observability
+langsmith==0.1.100
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.24.0
+
+# Utilities
+python-multipart==0.0.9
