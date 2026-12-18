@@ -6,9 +6,8 @@ pydantic-settings==2.5.0
 python-dotenv==1.0.1
 
 # Database
-supabase==2.10.3
-postgrest-py==0.16.4
-postgres-py==0.1.2
+supabase==2.34.3
+postgrest-py==0.19.1
 
 # LLM & Embeddings
 openai==1.60.1
