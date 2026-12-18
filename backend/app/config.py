@@ -9,12 +9,12 @@ class Settings(BaseSettings):
     # Supabase
     supabase_url: str
     supabase_key: str
-    supabase_jwt_secret: str
+    supabase_jwt_secret: Optional[str] = None
 
-    # LLM
-    llm_model: str
+    # LLM - Module 1 (Gemini)
+    llm_model: str = "gemini-1.5-flash"
     llm_api_key: str
-    llm_api_base: Optional[str] = None
+    llm_api_base: Optional[str] = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
     # Embeddings (Module 2+)
     embeddings_model: Optional[str] = None
@@ -45,5 +45,6 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        case_sensitive = False
 
 settings = Settings()

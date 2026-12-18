@@ -1,25 +1,29 @@
-/**
- * Main application component.
- * Routes and pages will be built incrementally per modules.
- * - Module 1: Chat interface (authenticated)
- * - Module 2+: Documents/ingestion page, chat enhancements
- * - Module 7+: Tools UI (web search, text-to-SQL)
- * - Module 8+: Sub-agent reasoning display
- */
+import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { useAuth } from "./lib/auth";
+import LoginPage from "./pages/LoginPage";
+import ChatPage from "./pages/ChatPage";
 
 export default function App() {
-  return (
-    <div className="min-h-screen bg-white">
-      <header className="border-b">
-        <div className="max-w-7xl mx-auto px-4 py-4">
-          <h1 className="text-2xl font-bold">RAG Masterclass</h1>
-          <p className="text-gray-600">Building in progress...</p>
-        </div>
-      </header>
+  const { loading, token } = useAuth();
 
-      <main className="max-w-7xl mx-auto px-4 py-8">
-        <p>Scaffold ready. Modules will be built here.</p>
-      </main>
-    </div>
-  )
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-100">
+        <div className="text-gray-600">Loading...</div>
+      </div>
+    );
+  }
+
+  return (
+    <Router>
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/chat"
+          element={token ? <ChatPage /> : <Navigate to="/login" />}
+        />
+        <Route path="/" element={<Navigate to="/chat" />} />
+      </Routes>
+    </Router>
+  );
 }
