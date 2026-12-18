@@ -1,50 +1,51 @@
-"""
-Configuration from environment variables.
-Add settings as modules are built.
-"""
-from pydantic_settings import BaseSettings
-from typing import Optional
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 
 class Settings(BaseSettings):
-    # Supabase
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
     supabase_url: str
-    supabase_key: str
-    supabase_jwt_secret: Optional[str] = None
+    supabase_anon_key: str
+    # Only needed for projects that still sign JWTs with the legacy HS256 secret.
+    # Newer projects use asymmetric keys, verified via the JWKS endpoint.
+    supabase_jwt_secret: str = ""
 
-    # LLM - Module 1 (Gemini)
-    llm_model: str = "gemini-1.5-flash"
+    # Any OpenAI-compatible endpoint (Groq here)
+    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: str
-    llm_api_base: Optional[str] = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    llm_model: str = "gemini-3.5-flash-lite"
+    llm_history_limit: int = 40  # past messages sent with each request
+    # Optional separate model for metadata extraction (defaults to llm_model)
+    metadata_model: str = ""
 
-    # Embeddings (Module 2+)
-    embeddings_model: Optional[str] = None
-    embeddings_api_key: Optional[str] = None
+    # Embeddings: any OpenAI-compatible endpoint (Gemini here)
+    embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    embedding_api_key: str = ""
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dim: int = 768
+    retrieval_top_k: int = 5
+    retrieval_min_similarity: float = 0.5
 
-    # Chat (Module 2+)
-    chat_model: Optional[str] = None
-    chat_api_key: Optional[str] = None
-    chat_api_base: Optional[str] = None
-
-    # Reranking (Module 6+)
     reranker_enabled: bool = False
-    reranker_api_key: Optional[str] = None
-    reranker_model: Optional[str] = None
+    reranker_api_key: str = ""
+    reranker_model: str = "rerank-v3.5"
     reranker_top_n: int = 5
 
-    # Sub-agents (Module 8+)
-    subagent_count: int = 3
-    subagent_model: Optional[str] = None
+    tavily_api_key: str = ""
 
-    # LangSmith
-    langsmith_api_key: Optional[str] = None
-    langsmith_project: Optional[str] = None
+    langsmith_tracing: bool = True
+    langsmith_api_key: str = ""
+    langsmith_project: str = "agentic-rag"
 
-    # App
-    frontend_url: str = "http://localhost:5173"
-    debug: bool = False
+    frontend_origin: str = "http://localhost:5173"
 
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
+    # Module 8: parallel sub-agent fan-out for search_documents
+    subagent_count: int = 3   # number of sub-queries to generate and run in parallel
+    subagent_model: str = ""  # LLM model for decomposition; defaults to llm_model when empty
 
-settings = Settings()
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

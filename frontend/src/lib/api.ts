@@ -1,91 +1,59 @@
-const API_URL = import.meta.env.VITE_API_URL;
+import { supabase } from './supabase'
 
-function getToken() {
-  return localStorage.getItem("token");
+export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+
+export type Thread = { id: string; title: string; created_at: string; updated_at: string }
+export type Message = {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
 }
 
-function getAuthHeader() {
-  const token = getToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+export type Doc = {
+  id: string
+  filename: string
+  status: 'pending' | 'processing' | 'completed' | 'failed'
+  error: string | null
+  chunk_count: number
+  size_bytes: number | null
+  created_at: string
+  document_type: string | null
+  topics: string[]
+  doc_date: string | null
+  language: string | null
+  metadata: { title?: string; summary?: string; entities?: string[] }
+  metadata_status: 'pending' | 'extracted' | 'failed' | 'skipped'
 }
 
-export async function listThreads() {
-  const response = await fetch(`${API_URL}/api/threads`, {
-    headers: getAuthHeader(),
-  });
-
-  if (!response.ok) throw new Error("Failed to fetch threads");
-  return response.json();
+export type UploadResult = {
+  document: Doc
+  action: 'create' | 'update' | 'retry' | 'unchanged' | 'duplicate'
+  message: string
 }
 
-export async function createThread(title?: string) {
-  const response = await fetch(`${API_URL}/api/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...getAuthHeader() },
-    body: JSON.stringify({ title }),
-  });
-
-  if (!response.ok) throw new Error("Failed to create thread");
-  return response.json();
-}
-
-export async function deleteThread(threadId: string) {
-  const response = await fetch(`${API_URL}/api/threads/${threadId}`, {
-    method: "DELETE",
-    headers: getAuthHeader(),
-  });
-
-  if (!response.ok) throw new Error("Failed to delete thread");
-  return response.json();
-}
-
-export async function getMessages(threadId: string) {
-  const response = await fetch(`${API_URL}/api/threads/${threadId}/messages`, {
-    headers: getAuthHeader(),
-  });
-
-  if (!response.ok) throw new Error("Failed to fetch messages");
-  return response.json();
-}
-
-export async function sendMessage(threadId: string, content: string) {
-  const response = await fetch(
-    `${API_URL}/api/threads/${threadId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...getAuthHeader() },
-      body: JSON.stringify({ content }),
-    }
-  );
-
-  if (!response.ok) throw new Error("Failed to send message");
-  return response;
-}
-
-export async function* streamMessage(threadId: string, content: string) {
-  const response = await sendMessage(threadId, content);
-
-  if (!response.body) throw new Error("No response body");
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    const chunk = decoder.decode(value);
-    const lines = chunk.split("\n");
-
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        try {
-          const data = JSON.parse(line.slice(6));
-          yield data;
-        } catch (e) {
-          // Skip invalid JSON
-        }
-      }
-    }
+export async function uploadDocument(file: File): Promise<UploadResult> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch(`${API_URL}/api/documents`, { method: 'POST', headers: await authHeaders(), body: form })
+  if (!res.ok) {
+    let detail = await res.text()
+    try { detail = JSON.parse(detail).detail ?? detail } catch { /* keep raw text */ }
+    throw new Error(String(detail))
   }
+  return res.json()
+}
+
+export async function authHeaders(): Promise<Record<string, string>> {
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(await authHeaders()), ...init.headers },
+  })
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
+  return res.status === 204 ? (undefined as T) : res.json()
 }
