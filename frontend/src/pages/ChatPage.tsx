@@ -23,10 +23,10 @@ export default function ChatPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!token) {
+    if (!token && !localStorage.getItem("token")) {
       navigate("/login");
     }
-  }, [token, navigate]);
+  }, [navigate]);
 
   useEffect(() => {
     if (selectedThreadId) {
@@ -103,7 +103,7 @@ export default function ChatPage() {
     navigate("/login");
   }
 
-  if (!token) {
+  if (!token && !localStorage.getItem("token")) {
     return null;
   }
 
