@@ -135,12 +135,8 @@ async def generate_sse_response(messages: list[dict]):
     """Generate SSE response with streaming tokens."""
     system_prompt = "You are a helpful AI assistant."
 
-    buffer = ""
     async for token in stream_chat(messages, system_prompt):
-        buffer += token
         yield f"data: {json.dumps({'token': token})}\n\n"
-
-    return buffer
 
 
 @router.post("/threads/{thread_id}/messages")
