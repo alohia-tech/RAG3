@@ -93,14 +93,13 @@ async def upload_document(
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
 
-            # Start ingestion in background thread
+            # Run ingestion synchronously during request
             settings = get_settings()
-            thread = threading.Thread(
-                target=ingestion.process_document,
-                args=(db, settings, document_id, test_user_id, contents, file.filename),
-                daemon=True
-            )
-            thread.start()
+            try:
+                ingestion.process_document(db, settings, document_id, test_user_id, contents, file.filename)
+            except Exception as e:
+                print(f"[UPLOAD] Ingestion exception: {e}", flush=True)
+                log.exception("Ingestion failed during upload")
 
             return {
                 "document": doc,
@@ -130,14 +129,13 @@ async def upload_document(
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
 
-            # Start ingestion in background thread
+            # Run ingestion synchronously during request
             settings = get_settings()
-            thread = threading.Thread(
-                target=ingestion.process_document,
-                args=(db, settings, document_id, test_user_id, contents, file.filename),
-                daemon=True
-            )
-            thread.start()
+            try:
+                ingestion.process_document(db, settings, document_id, test_user_id, contents, file.filename)
+            except Exception as e:
+                print(f"[UPLOAD] Ingestion exception: {e}", flush=True)
+                log.exception("Ingestion failed during upload")
 
             return {
                 "document": doc,
