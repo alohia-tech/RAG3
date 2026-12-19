@@ -91,13 +91,15 @@ async def upload_document(
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
 
-            # Start background ingestion for updated document
-            if background_tasks:
-                settings = get_settings()
-                background_tasks.add_task(
-                    ingestion.process_document,
-                    db, settings, document_id, test_user_id, contents, file.filename
-                )
+            # Start ingestion (synchronous for now)
+            settings = get_settings()
+            log.info(f"[UPDATE] Starting ingestion for document {document_id} with file {file.filename}")
+            try:
+                ingestion.process_document(db, settings, document_id, test_user_id, contents, file.filename)
+                log.info(f"[UPDATE] Ingestion completed successfully")
+            except Exception as e:
+                log.error(f"[UPDATE] Ingestion error: {e}", exc_info=True)
+                db.table("documents").update({"status": "failed", "error": str(e)}).eq("id", document_id).execute()
 
             return {
                 "document": doc,
@@ -127,13 +129,15 @@ async def upload_document(
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
 
-            # Start background ingestion
-            if background_tasks:
-                settings = get_settings()
-                background_tasks.add_task(
-                    ingestion.process_document,
-                    db, settings, document_id, test_user_id, contents, file.filename
-                )
+            # Start ingestion (synchronous for now)
+            settings = get_settings()
+            log.info(f"[CREATE] Starting ingestion for document {document_id} with file {file.filename}")
+            try:
+                ingestion.process_document(db, settings, document_id, test_user_id, contents, file.filename)
+                log.info(f"[CREATE] Ingestion completed successfully")
+            except Exception as e:
+                log.error(f"[CREATE] Ingestion error: {e}", exc_info=True)
+                db.table("documents").update({"status": "failed", "error": str(e)}).eq("id", document_id).execute()
 
             return {
                 "document": doc,
