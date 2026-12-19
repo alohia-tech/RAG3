@@ -21,7 +21,14 @@ export default function Chat() {
 
   useEffect(() => {
     loadThreads().catch((e) => setError(String(e)))
+    const saved = localStorage.getItem('activeThreadId')
+    if (saved) setActiveId(saved)
   }, [loadThreads])
+
+  useEffect(() => {
+    if (activeId) localStorage.setItem('activeThreadId', activeId)
+    else localStorage.removeItem('activeThreadId')
+  }, [activeId])
 
   useEffect(() => {
     if (!activeId) {

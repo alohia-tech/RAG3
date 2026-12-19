@@ -133,11 +133,18 @@ async def upload_document(
 
 @router.get("")
 async def list_documents(
+    limit: int = 50,
+    offset: int = 0,
     db: Client = Depends(get_db_no_auth),
 ) -> list:
-    """List all documents (testing mode - no auth required)."""
+    """List documents with pagination (testing mode - no auth required)."""
     try:
-        result = db.table("documents").select("id, filename, status, size_bytes, created_at, chunk_count").execute()
+        # Order by created_at DESC and paginate
+        result = (db.table("documents")
+                  .select("id, filename, status, size_bytes, created_at, chunk_count")
+                  .order("created_at", desc=True)
+                  .range(offset, offset + limit - 1)
+                  .execute())
         return result.data
     except Exception as e:
         log.error(f"List error: {e}")
