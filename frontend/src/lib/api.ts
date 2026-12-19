@@ -1,4 +1,4 @@
-export const API_URL = 'http://localhost:8000'
+export const API_URL = 'http://localhost:8001'
 
 export type Thread = { id: string; title: string; created_at: string; updated_at: string }
 export type Message = {
