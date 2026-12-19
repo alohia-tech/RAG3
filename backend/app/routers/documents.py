@@ -7,11 +7,10 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFi
 from supabase import Client
 
 from app.config import get_settings
-from app.deps import get_db_no_auth
+from app.deps import get_db_no_auth, get_test_user
 from app.services.supabase_client import supabase
 from app.services.record_manager import hash_file, check_record, record_upload, increment_revision
-# Heavy services commented out to avoid import issues
-# from app.services import ingestion, storage
+from app.services import ingestion
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/documents", tags=["documents"])
@@ -40,7 +39,9 @@ async def upload_document(
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(413, "File too large. Max 5 MB")
 
-    test_user_id = str(uuid4())  # Test user UUID (since RLS is disabled, can be anything)
+    # Use consistent test user for development
+    from app.deps import TEST_USER_ID
+    test_user_id = TEST_USER_ID
 
     # Calculate content hash (Module 3)
     content_hash = hash_file(contents)
@@ -78,7 +79,7 @@ async def upload_document(
                 "filename": file.filename,
                 "storage_path": f"{test_user_id}/{document_id}/{file.filename}",
                 "mime_type": "text/plain",
-                "status": "pending",
+                "status": "processing",
                 "size_bytes": len(contents),
                 "content_hash": content_hash,
                 "revision": new_revision,
@@ -89,6 +90,14 @@ async def upload_document(
 
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
+
+            # Start background ingestion for updated document
+            if background_tasks:
+                settings = get_settings()
+                background_tasks.add_task(
+                    ingestion.process_document,
+                    db, settings, document_id, test_user_id, contents, file.filename
+                )
 
             return {
                 "document": doc,
@@ -106,7 +115,7 @@ async def upload_document(
                 "filename": file.filename,
                 "storage_path": f"{test_user_id}/{document_id}/{file.filename}",
                 "mime_type": "text/plain",
-                "status": "pending",
+                "status": "processing",
                 "size_bytes": len(contents),
                 "content_hash": content_hash,
                 "revision": 1,
@@ -117,6 +126,14 @@ async def upload_document(
 
             doc = result.data[0]
             await record_upload(db, test_user_id, file.filename, content_hash, document_id)
+
+            # Start background ingestion
+            if background_tasks:
+                settings = get_settings()
+                background_tasks.add_task(
+                    ingestion.process_document,
+                    db, settings, document_id, test_user_id, contents, file.filename
+                )
 
             return {
                 "document": doc,
