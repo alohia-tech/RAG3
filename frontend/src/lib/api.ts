@@ -1,6 +1,4 @@
-import { supabase } from './supabase'
-
-export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
+export const API_URL = 'http://localhost:9001'
 
 export type Thread = { id: string; title: string; created_at: string; updated_at: string }
 export type Message = {
@@ -44,8 +42,7 @@ export async function uploadDocument(file: File): Promise<UploadResult> {
 }
 
 export async function authHeaders(): Promise<Record<string, string>> {
-  const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
+  const token = localStorage.getItem('token')
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
@@ -56,4 +53,12 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   })
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`)
   return res.status === 204 ? (undefined as T) : res.json()
+}
+
+export async function listDocuments(): Promise<Doc[]> {
+  return api('/api/documents')
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  return api(`/api/documents/${id}`, { method: 'DELETE' })
 }

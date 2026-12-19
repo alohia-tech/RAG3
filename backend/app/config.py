@@ -1,4 +1,5 @@
 from functools import lru_cache
+import os
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -7,7 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     supabase_url: str
-    supabase_anon_key: str
+    supabase_anon_key: str = ""
     # Only needed for projects that still sign JWTs with the legacy HS256 secret.
     # Newer projects use asymmetric keys, verified via the JWKS endpoint.
     supabase_jwt_secret: str = ""
@@ -48,4 +49,8 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    # Fallback: use SUPABASE_KEY if SUPABASE_ANON_KEY not set
+    if not settings.supabase_anon_key:
+        settings.supabase_anon_key = os.getenv("SUPABASE_KEY", "")
+    return settings

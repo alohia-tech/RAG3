@@ -1,92 +1,46 @@
--- Module 1: App Shell + Observability
--- Supabase Auth, Threads, Messages, RLS
+-- Module 1: threads and messages with Row-Level Security
 
--- Enable extensions
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-
--- Users table (auto-synced from Supabase auth)
-CREATE TABLE users (
-  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  created_at TIMESTAMP DEFAULT now()
+create table public.threads (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  title text not null default 'New chat',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 
--- Threads (conversations)
-CREATE TABLE threads (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  title TEXT DEFAULT 'New Thread',
-  created_at TIMESTAMP DEFAULT now(),
-  updated_at TIMESTAMP DEFAULT now()
+create table public.messages (
+  id uuid primary key default gen_random_uuid(),
+  thread_id uuid not null references public.threads(id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  role text not null check (role in ('user', 'assistant')),
+  content text not null,
+  created_at timestamptz not null default now()
 );
 
--- Messages
-CREATE TABLE messages (
-  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  thread_id UUID NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-  content TEXT NOT NULL,
-  created_at TIMESTAMP DEFAULT now()
-);
+create index threads_user_updated_idx on public.threads (user_id, updated_at desc);
+create index messages_thread_created_idx on public.messages (thread_id, created_at);
 
--- Enable RLS on all tables
-ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE threads ENABLE ROW LEVEL SECURITY;
-ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+alter table public.threads enable row level security;
+alter table public.messages enable row level security;
 
--- RLS Policies: users table
-CREATE POLICY "Users can view own record"
-  ON users
-  FOR SELECT
-  USING (auth.uid() = id);
+create policy "threads_select_own" on public.threads
+  for select using (user_id = auth.uid());
+create policy "threads_insert_own" on public.threads
+  for insert with check (user_id = auth.uid());
+create policy "threads_update_own" on public.threads
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "threads_delete_own" on public.threads
+  for delete using (user_id = auth.uid());
 
--- RLS Policies: threads table
-CREATE POLICY "Users can view own threads"
-  ON threads
-  FOR SELECT
-  USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can insert own threads"
-  ON threads
-  FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
-
-CREATE POLICY "Users can update own threads"
-  ON threads
-  FOR UPDATE
-  USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can delete own threads"
-  ON threads
-  FOR DELETE
-  USING (auth.uid() = user_id);
-
--- RLS Policies: messages table
-CREATE POLICY "Users can view own messages"
-  ON messages
-  FOR SELECT
-  USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can insert own messages"
-  ON messages
-  FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
-
--- Create trigger to auto-create user record on signup
-CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO public.users (id)
-  VALUES (new.id);
-  RETURN new;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
-
-CREATE OR REPLACE TRIGGER on_auth_user_created
-  AFTER INSERT ON auth.users
-  FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
-
--- Indexes for performance
-CREATE INDEX idx_threads_user_id ON threads(user_id);
-CREATE INDEX idx_messages_thread_id ON messages(thread_id);
-CREATE INDEX idx_messages_user_id ON messages(user_id);
+create policy "messages_select_own" on public.messages
+  for select using (user_id = auth.uid());
+-- Inserts must also target a thread the user owns
+create policy "messages_insert_own" on public.messages
+  for insert with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.threads t where t.id = thread_id and t.user_id = auth.uid())
+  );
+create policy "messages_update_own" on public.messages
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "messages_delete_own" on public.messages
+  for delete using (user_id = auth.uid());

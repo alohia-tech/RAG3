@@ -1,52 +1,61 @@
-"""Recursive text splitter: prefers paragraph, then line, then sentence, then word boundaries."""
-
-SEPARATORS = ["\n\n", "\n", ". ", " "]
-
-
-def _split(text: str, size: int, seps: list[str]) -> list[str]:
-    if len(text) <= size:
-        return [text]
-    if not seps:  # no boundary left: hard cut
-        return [text[i : i + size] for i in range(0, len(text), size)]
-    sep, rest = seps[0], seps[1:]
-    pieces = text.split(sep)
-    out: list[str] = []
-    current = ""
-    for i, piece in enumerate(pieces):
-        piece = piece + (sep if i < len(pieces) - 1 else "")
-        if len(piece) > size:  # piece itself too big: recurse with finer separators
-            if current:
-                out.append(current)
-                current = ""
-            out.extend(_split(piece, size, rest))
-        elif len(current) + len(piece) <= size:
-            current += piece
-        else:
-            out.append(current)
-            current = piece
-    if current:
-        out.append(current)
-    return out
+"""Split text into overlapping chunks."""
+import re
 
 
-def chunk_text(text: str, size: int = 1000, overlap: int = 200) -> list[str]:
-    """Split text into chunks of at most `size` chars; consecutive chunks share ~`overlap` chars."""
-    if size <= 0 or not 0 <= overlap < size:
-        raise ValueError("need size > 0 and 0 <= overlap < size")
-    text = text.strip()
-    if not text:
+def chunk_text(text: str, chunk_size: int = 800, overlap: int = 100) -> list[str]:
+    """
+    Split text into overlapping chunks.
+    
+    Args:
+        text: The text to chunk
+        chunk_size: Target number of tokens per chunk (approximate, based on words)
+        overlap: Number of tokens to overlap between chunks
+    
+    Returns:
+        List of text chunks
+    """
+    if not text or not text.strip():
         return []
-    # Leave room so that prepending the overlap never exceeds `size`
-    base = _split(text, size - overlap, SEPARATORS) if overlap else _split(text, size, SEPARATORS)
-    chunks: list[str] = []
-    for i, piece in enumerate(base):
-        if i and overlap:
-            tail = base[i - 1][-overlap:]
-            cut = tail.find(" ")  # start the overlap on a word boundary, not mid-word
-            if 0 <= cut < len(tail) - 1 and not base[i - 1][-overlap - 1 : -overlap].isspace():
-                tail = tail[cut + 1 :]
-            piece = tail + piece
-        piece = piece.strip()
-        if piece:
-            chunks.append(piece)
+    
+    # Split on sentences to avoid breaking mid-sentence
+    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
+    
+    chunks = []
+    current_chunk = []
+    current_size = 0
+    
+    for sentence in sentences:
+        sentence_size = len(sentence.split())
+        
+        # If this single sentence is larger than chunk_size, force it into a chunk
+        if sentence_size > chunk_size:
+            if current_chunk:
+                chunks.append(' '.join(current_chunk))
+            chunks.append(sentence)
+            current_chunk = []
+            current_size = 0
+        # If adding this sentence exceeds chunk_size, start a new chunk (with overlap)
+        elif current_size + sentence_size > chunk_size:
+            if current_chunk:
+                chunks.append(' '.join(current_chunk))
+            # Keep last few sentences for overlap (approximate)
+            overlap_sentences = []
+            cumulative = 0
+            for s in reversed(current_chunk):
+                s_size = len(s.split())
+                if cumulative + s_size <= overlap:
+                    overlap_sentences.insert(0, s)
+                    cumulative += s_size
+                else:
+                    break
+            current_chunk = overlap_sentences + [sentence]
+            current_size = sum(len(s.split()) for s in current_chunk)
+        else:
+            current_chunk.append(sentence)
+            current_size += sentence_size
+    
+    # Add final chunk
+    if current_chunk:
+        chunks.append(' '.join(current_chunk))
+    
     return chunks

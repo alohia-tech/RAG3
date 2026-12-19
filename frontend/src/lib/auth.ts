@@ -1,10 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
 import { useEffect, useState } from "react";
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-export const supabase = createClient(supabaseUrl, supabaseKey);
+import { supabase } from "./supabase";
 
 export interface User {
   id: string;

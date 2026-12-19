@@ -7,7 +7,7 @@ import { useAuth } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 
 export default function Login() {
-  const { session } = useAuth()
+  const { token } = useAuth()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mode, setMode] = useState<'login' | 'signup'>('login')
@@ -15,20 +15,46 @@ export default function Login() {
   const [info, setInfo] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  if (session) return <Navigate to="/" replace />
+  if (token) return <Navigate to="/" replace />
 
   async function submit(e: FormEvent) {
     e.preventDefault()
+    console.log('Submit clicked, mode:', mode)
     setBusy(true)
     setError(null)
     setInfo(null)
-    const { data, error } =
-      mode === 'login'
-        ? await supabase.auth.signInWithPassword({ email, password })
-        : await supabase.auth.signUp({ email, password })
-    setBusy(false)
-    if (error) setError(error.message)
-    else if (mode === 'signup' && !data.session) setInfo('Check your email to confirm your account.')
+    try {
+      console.log('Calling auth with:', { email, mode })
+      const { data, error } =
+        mode === 'login'
+          ? await supabase.auth.signInWithPassword({ email, password })
+          : await supabase.auth.signUp({ email, password })
+      setBusy(false)
+      console.log('Auth response:', { data, error })
+
+      if (error) {
+        setError(error.message)
+        console.error('Auth error:', error)
+      } else if (mode === 'signup') {
+        setInfo('Account created! You can now log in.')
+      } else if (mode === 'login') {
+        console.log('Login response:', { data, error })
+        if (data?.session) {
+          // Save to localStorage for useAuth hook
+          localStorage.setItem('token', data.session.access_token)
+          localStorage.setItem('user', JSON.stringify({ id: data.user.id, email: data.user.email }))
+          console.log('Redirecting to /')
+          window.location.href = '/'
+        } else {
+          setError('Login failed: No session returned')
+          console.error('No session in login response:', data)
+        }
+      }
+    } catch (err) {
+      setBusy(false)
+      console.error('Submit error:', err)
+      setError(err instanceof Error ? err.message : 'Unknown error')
+    }
   }
 
   return (
