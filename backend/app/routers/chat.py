@@ -9,7 +9,7 @@ from supabase import Client
 
 from app.auth import CurrentUser, get_current_user
 from app.config import Settings, get_settings
-from app.deps import get_db
+from app.deps import get_db, get_db_no_auth, get_test_user
 from app.schemas import ChatRequest
 from app.services import llm as svc
 from app.services import retrieval
@@ -37,8 +37,8 @@ def sse(event: str, data: dict) -> str:
 @router.post("/chat")
 async def chat(
     body: ChatRequest,
-    user: CurrentUser = Depends(get_current_user),
-    db: Client = Depends(get_db),
+    user: CurrentUser = Depends(get_test_user),
+    db: Client = Depends(get_db_no_auth),
     settings: Settings = Depends(get_settings),
     client: AsyncOpenAI = Depends(get_openai),
 ):

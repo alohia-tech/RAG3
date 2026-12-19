@@ -5,6 +5,8 @@ from app.auth import CurrentUser, get_current_user
 from app.config import Settings, get_settings
 from app.db import user_client
 
+TEST_USER_ID = "00000000-0000-0000-0000-000000000001"
+
 
 def get_db(
     user: CurrentUser = Depends(get_current_user),
@@ -22,3 +24,11 @@ def get_db_no_auth(
     Use: ALTER TABLE documents DISABLE ROW LEVEL SECURITY;
     """
     return create_client(settings.supabase_url, settings.supabase_anon_key)
+
+
+def get_test_user() -> CurrentUser:
+    """Get a consistent test user for development without JWT token.
+
+    Use for testing Module 2+3 without full auth setup.
+    """
+    return CurrentUser(id=TEST_USER_ID, token="")
