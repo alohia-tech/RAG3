@@ -21,9 +21,9 @@ MAX_FILE_SIZE = 5 * 1024 * 1024
 
 @router.post("")
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     db: Client = Depends(get_db_no_auth),
-    background_tasks: BackgroundTasks = None,
 ) -> dict:
     """Upload a document for ingestion with deduplication (Module 2+3)."""
 
