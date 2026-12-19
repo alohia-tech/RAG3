@@ -23,6 +23,8 @@ export function DocumentsPage() {
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<Record<string, { stage: string; progress: number }>>({});
 
   // Load documents on mount (no auth required for testing)
   useEffect(() => {
@@ -31,11 +33,46 @@ export function DocumentsPage() {
     }
   }, [authLoading]);
 
+  // Poll for status updates while documents are processing
+  useEffect(() => {
+    if (uploadingDocId) {
+      const interval = setInterval(loadDocuments, 1000);
+      return () => clearInterval(interval);
+    }
+  }, [uploadingDocId]);
+
   async function loadDocuments() {
     try {
       setLoading(true);
       const docs = await listDocuments();
       setDocuments(docs);
+
+      // Check if uploading document is now completed
+      if (uploadingDocId) {
+        const doc = docs.find(d => d.id === uploadingDocId);
+        if (doc) {
+          if (doc.status === 'completed') {
+            setUploadProgress(prev => ({
+              ...prev,
+              [uploadingDocId]: { stage: 'Complete!', progress: 100 }
+            }));
+            setTimeout(() => {
+              setUploadingDocId(null);
+              setUploadProgress({});
+            }, 2000);
+          } else if (doc.status === 'processing') {
+            setUploadProgress(prev => ({
+              ...prev,
+              [uploadingDocId]: { stage: 'Processing...', progress: 50 }
+            }));
+          } else if (doc.status === 'pending') {
+            setUploadProgress(prev => ({
+              ...prev,
+              [uploadingDocId]: { stage: 'Queued...', progress: 25 }
+            }));
+          }
+        }
+      }
     } catch (error) {
       console.error('Failed to load documents:', error);
     } finally {
@@ -50,6 +87,15 @@ export function DocumentsPage() {
       setUploading(true);
       const result = await uploadDocument(file);
 
+      // Track the new document
+      const docId = (result as any).document?.id;
+      if (docId) {
+        setUploadingDocId(docId);
+        setUploadProgress({
+          [docId]: { stage: 'Uploaded, initializing...', progress: 10 }
+        });
+      }
+
       // Show action message (Module 3 deduplication)
       const action = (result as any).action;
       const message = (result as any).message;
@@ -59,7 +105,7 @@ export function DocumentsPage() {
       } else if (action === 'update') {
         alert(message);
       } else {
-        alert('Document uploaded successfully');
+        alert('Document uploaded - ingestion in progress');
       }
 
       // Immediately load fresh document list from server
@@ -67,6 +113,7 @@ export function DocumentsPage() {
     } catch (error) {
       console.error('Upload failed:', error);
       alert('Failed to upload file');
+      setUploading(false);
     } finally {
       setUploading(false);
     }
@@ -146,6 +193,26 @@ export function DocumentsPage() {
           </p>
         </div>
       </Card>
+
+      {/* Upload progress */}
+      {uploadingDocId && uploadProgress[uploadingDocId] && (
+        <Card className="p-4 mb-6 bg-blue-50 border-blue-200">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-blue-900">
+              {uploadProgress[uploadingDocId].stage}
+            </span>
+            <span className="text-xs text-blue-700">
+              {uploadProgress[uploadingDocId].progress}%
+            </span>
+          </div>
+          <div className="w-full bg-blue-200 rounded-full h-2">
+            <div
+              className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+              style={{ width: `${uploadProgress[uploadingDocId].progress}%` }}
+            ></div>
+          </div>
+        </Card>
+      )}
 
       {/* Documents list */}
       {loading ? (
