@@ -36,9 +36,13 @@ def process_document(
 ) -> None:
     new_rev: int | None = None
     try:
+        print(f"[INGESTION-START] Document {document_id}: {filename}", flush=True)
+        log.info(f"[INGESTION] Starting ingestion for {filename} (doc_id: {document_id})")
         current = db.table("documents").select("revision").eq("id", document_id).execute().data
         new_rev = ((current[0].get("revision") or 0) if current else 0) + 1
+        print(f"[INGESTION-UPDATE] Setting to processing (rev={new_rev})", flush=True)
         _set(db, document_id, status="processing", error=None)
+        print(f"[INGESTION-PROCESSING] Status updated", flush=True)
 
         text = extract_text(filename, data)
         chunks = chunk_text(text)
@@ -74,13 +78,16 @@ def process_document(
         # Atomic switch: from here on, search sees only the new revision
         _set(db, document_id, status="completed", chunk_count=len(rows), revision=new_rev,
              error=None, **meta_fields)
+        print(f"[INGESTION-SUCCESS] Completed with {len(rows)} chunks", flush=True)
     except Exception as exc:
+        print(f"[INGESTION-ERROR] Failed: {exc}", flush=True)
         log.exception("ingestion failed for %s", document_id)
         try:
             if new_rev is not None:  # drop the half-written new revision; the live one is untouched
                 db.table("chunks").delete().eq("document_id", document_id).eq("revision", new_rev).execute()
             _set(db, document_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:300])
         except Exception:
+            print(f"[INGESTION-ERROR] Could not record failure", flush=True)
             log.exception("could not record failure for %s", document_id)
         return
 
