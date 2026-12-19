@@ -50,6 +50,18 @@ export function DocumentsPage() {
       setUploading(true);
       const result = await uploadDocument(file);
 
+      // Show action message (Module 3 deduplication)
+      const action = (result as any).action;
+      const message = (result as any).message;
+
+      if (action === 'unchanged') {
+        alert('File unchanged - no duplicate chunks created');
+      } else if (action === 'update') {
+        alert(message);
+      } else {
+        alert('Document uploaded successfully');
+      }
+
       // Immediately load fresh document list from server
       await loadDocuments();
     } catch (error) {

@@ -1,4 +1,4 @@
-"""Document upload, listing, deletion for Module 2 (minimal version)."""
+"""Document upload, listing, deletion for Module 2+3 (ingestion + deduplication)."""
 import logging
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +9,7 @@ from supabase import Client
 from app.config import get_settings
 from app.deps import get_db_no_auth
 from app.services.supabase_client import supabase
+from app.services.record_manager import hash_file, check_record, record_upload, increment_revision
 # Heavy services commented out to avoid import issues
 # from app.services import ingestion, storage
 
@@ -25,7 +26,7 @@ async def upload_document(
     db: Client = Depends(get_db_no_auth),
     background_tasks: BackgroundTasks = None,
 ) -> dict:
-    """Upload a document for ingestion (no auth required for testing)."""
+    """Upload a document for ingestion with deduplication (Module 2+3)."""
 
     if not file.filename:
         raise HTTPException(400, "No filename provided")
@@ -39,26 +40,92 @@ async def upload_document(
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(413, "File too large. Max 5 MB")
 
-    # Create document record
-    document_id = str(uuid4())
     test_user_id = str(uuid4())  # Test user UUID (since RLS is disabled, can be anything)
 
+    # Calculate content hash (Module 3)
+    content_hash = hash_file(contents)
+
+    # Check if file has been uploaded before (Module 3 deduplication)
     try:
-        result = db.table("documents").insert({
-            "id": document_id,
-            "user_id": test_user_id,
-            "filename": file.filename,
-            "storage_path": f"{test_user_id}/{document_id}/{file.filename}",
-            "mime_type": "text/plain",
-            "status": "pending",
-            "size_bytes": len(contents),
-        }).execute()
+        action, existing_document_id = await check_record(
+            db, test_user_id, file.filename, content_hash
+        )
+    except Exception as e:
+        log.error(f"Record check error: {e}")
+        raise HTTPException(500, f"Record check failed: {str(e)}")
 
-        if not result.data:
-            raise HTTPException(500, "Database insert failed")
+    try:
+        # Handle different actions
+        if action == "unchanged":
+            # Same file uploaded again - return existing document, skip ingestion
+            result = db.table("documents").select("*").eq("id", existing_document_id).execute()
+            if result.data:
+                doc = result.data[0]
+                return {
+                    "document": doc,
+                    "action": "unchanged",
+                    "message": "File unchanged - no duplicate chunks created"
+                }
 
-        doc = result.data[0]
-        return {"document": doc, "action": "create", "message": "Document uploaded successfully"}
+        elif action == "update":
+            # File modified - increment revision and create new document record
+            new_revision = await increment_revision(db, existing_document_id)
+            document_id = str(uuid4())
+
+            result = db.table("documents").insert({
+                "id": document_id,
+                "user_id": test_user_id,
+                "filename": file.filename,
+                "storage_path": f"{test_user_id}/{document_id}/{file.filename}",
+                "mime_type": "text/plain",
+                "status": "pending",
+                "size_bytes": len(contents),
+                "content_hash": content_hash,
+                "revision": new_revision,
+            }).execute()
+
+            if not result.data:
+                raise HTTPException(500, "Database insert failed")
+
+            doc = result.data[0]
+            await record_upload(db, test_user_id, file.filename, content_hash, document_id)
+
+            return {
+                "document": doc,
+                "action": "update",
+                "message": f"File updated - revision {new_revision}"
+            }
+
+        else:  # action == "create"
+            # First time uploading this file
+            document_id = str(uuid4())
+
+            result = db.table("documents").insert({
+                "id": document_id,
+                "user_id": test_user_id,
+                "filename": file.filename,
+                "storage_path": f"{test_user_id}/{document_id}/{file.filename}",
+                "mime_type": "text/plain",
+                "status": "pending",
+                "size_bytes": len(contents),
+                "content_hash": content_hash,
+                "revision": 1,
+            }).execute()
+
+            if not result.data:
+                raise HTTPException(500, "Database insert failed")
+
+            doc = result.data[0]
+            await record_upload(db, test_user_id, file.filename, content_hash, document_id)
+
+            return {
+                "document": doc,
+                "action": "create",
+                "message": "Document uploaded successfully"
+            }
+
+    except HTTPException:
+        raise
     except Exception as e:
         log.error(f"Upload error: {e}")
         raise HTTPException(500, f"Upload failed: {str(e)}")
