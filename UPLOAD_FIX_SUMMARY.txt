@@ -1,0 +1,158 @@
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                     UPLOAD BUG - IDENTIFIED & FIXED                            ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+🐛 PROBLEM:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PDF not appearing in Documents tab after upload
+
+
+🔍 ROOT CAUSE:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Upload endpoint using WRONG user ID:
+
+  BROKEN (Before):
+    test_user_id = TEST_USER_ID
+    = "00000000-0000-0000-0000-000000000001"  ← OLD test user!
+
+  YOUR ACTUAL USER:
+    "088e79cd-510f-4959-a922-5bb69df5feb1"
+
+  RESULT:
+    Upload to: OLD user (00000000...)
+    List shows: YOUR user (088e79cd...)
+    = MISMATCH! → Files not visible
+
+
+✅ FIX APPLIED:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+File: backend/app/routers/documents.py
+
+CHANGES:
+  1. Added import: from app.auth import CurrentUser
+  2. Added dependency: user: CurrentUser = Depends(get_test_user)
+  3. Fixed user ID: test_user_id = user.id (instead of constant)
+
+  FIXED (After):
+    test_user_id = user.id
+    = "088e79cd-510f-4959-a922-5bb69df5feb1"  ← YOUR actual user! ✓
+
+
+🚀 BACKEND RESTARTED:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✓ Port 8002 LISTENING
+✓ Running with FIXED upload endpoint
+✓ Ready to upload files
+
+
+📋 HOW TO TEST:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Open browser: http://localhost:5173
+
+2. Click: Documents tab
+
+3. Upload the PDF:
+   File: b9e6adfc-meidtations.pdf (3.0 MB)
+
+4. WAIT & CHECK:
+   ✓ Document appears in list
+   ✓ Status: "completed"
+   ✓ Chunks extracted: 8-10
+
+5. TEST SEARCH:
+   - Go to Chat tab
+   - Ask a question
+   - Should now find content from PDF
+
+
+✨ EXPECTED RESULT:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Before Fix:
+  Upload → File disappears
+  Documents list → Empty
+  Chat → Can't find content
+
+After Fix:
+  Upload → File appears ✓
+  Documents list → Shows PDF ✓
+  Chat → Finds PDF content ✓
+
+
+📊 WHAT WAS HAPPENING:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Upload Flow (Before Fix):
+
+  1. You click upload
+  2. File sent to backend
+  3. Backend saves with:
+     user_id: "00000000-0000-0000-0000-000000000001"  ← WRONG!
+  4. Frontend lists documents with:
+     WHERE user_id = "088e79cd-510f-4959-a922-5bb69df5feb1"  ← DIFFERENT!
+  5. Query returns: (empty)
+  6. File exists in DB but invisible!
+
+
+Upload Flow (After Fix):
+
+  1. You click upload
+  2. File sent to backend
+  3. Backend saves with:
+     user_id: "088e79cd-510f-4959-a922-5bb69df5feb1"  ← CORRECT!
+  4. Frontend lists documents with:
+     WHERE user_id = "088e79cd-510f-4959-a922-5bb69df5feb1"  ← MATCH!
+  5. Query returns: [your PDF]
+  6. File appears! ✓
+
+
+🔧 TECHNICAL DETAILS:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Why This Bug Existed:
+  - Code used hardcoded TEST_USER_ID constant
+  - Constant was set to old test user UUID
+  - Never updated when you switched to real user
+  - Mismatch between upload and list operations
+
+Why It's Fixed Now:
+  - Now uses dependency injection
+  - Automatically uses authenticated user ID
+  - Both upload and list use same source
+  - No hardcoded values to go stale
+
+
+🎯 ACTION ITEMS:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. ✓ DONE: Bug identified
+2. ✓ DONE: Code fixed
+3. ✓ DONE: Backend restarted
+4. → NEXT: Upload your PDF file
+5. → NEXT: Verify it appears in Documents
+6. → NEXT: Test chat search
+
+
+📁 DOCUMENTATION:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Full guide: UPLOAD_BUG_FIX.md
+
+Contains:
+  - Detailed explanation
+  - Code before/after
+  - Testing steps
+  - Troubleshooting
+  - Database verification
+
+
+═══════════════════════════════════════════════════════════════════════════════
+
+STATUS: ✅ BUG FIXED - Ready to upload!
+
+═══════════════════════════════════════════════════════════════════════════════

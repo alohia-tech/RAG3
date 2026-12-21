@@ -15,9 +15,9 @@ class Settings(BaseSettings):
 
     # Any OpenAI-compatible endpoint (Groq here)
     llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
-    llm_api_key: str
+    llm_api_key: str = ""  # Will be populated from GOOGLE_API_KEY if not set
     llm_model: str = "gemini-3.5-flash-lite"
-    llm_history_limit: int = 40  # past messages sent with each request
+    llm_history_limit: int = 10  # past messages sent with each request (optimized for speed)
     # Optional separate model for metadata extraction (defaults to llm_model)
     metadata_model: str = ""
 
@@ -53,4 +53,10 @@ def get_settings() -> Settings:
     # Fallback: use SUPABASE_KEY if SUPABASE_ANON_KEY not set
     if not settings.supabase_anon_key:
         settings.supabase_anon_key = os.getenv("SUPABASE_KEY", "")
+    # Fallback: use GOOGLE_API_KEY for LLM if LLM_API_KEY not set
+    if not settings.llm_api_key:
+        settings.llm_api_key = os.getenv("GOOGLE_API_KEY", "")
+    # Fallback: use GOOGLE_API_KEY for embeddings if not set
+    if not settings.embedding_api_key:
+        settings.embedding_api_key = os.getenv("GOOGLE_API_KEY", "")
     return settings

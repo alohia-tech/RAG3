@@ -5,3 +5,10 @@ dist/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Logs, local artifacts, data backups
+*.log
+nul
+*.tsbuildinfo
+cleanup_output.txt
+backend/user_id_migration_backup*.json

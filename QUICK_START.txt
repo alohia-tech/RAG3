@@ -1,0 +1,106 @@
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║                     RAG3 QUICK START - FIX STUCK CHAT                          ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+🚀 FASTEST FIX (Do this first):
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  1. Run cleanup script:
+     c:\Users\dell\OneDrive\Desktop\RAG3\cleanup.bat
+
+  2. Wait for 2 windows to open:
+     • Backend window (port 8002)
+     • Frontend window (port 5173)
+
+  3. Open browser:
+     http://localhost:5173
+
+  4. Test chat with 5-10 messages
+
+
+📊 MONITOR FOR STABILITY (Optional but recommended):
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Open another terminal and run:
+
+  cd c:\Users\dell\OneDrive\Desktop\RAG3\backend
+  python monitor_memory.py
+
+  Watch for:
+  ✓ Status: ✓ (backend healthy)
+  ✓ Memory: < 300 MB
+  ✗ Errors or high memory = run cleanup.bat again
+
+
+❌ STILL STUCK? TROUBLESHOOT:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Check error message:
+
+  → "Connection timeout"
+    = Backend not responding (run cleanup.bat)
+
+  → "CORS error"
+    = Wrong port (make sure backend on 8002)
+
+  → "net::ERR_FAILED"
+    = Network issue (kill python: taskkill /F /IM python.exe)
+
+  → "✗ Status" in monitor
+    = Backend crashed (run cleanup.bat)
+
+  → "⚠️ HIGH MEMORY"
+    = Memory leak (run cleanup.bat, then monitor continuously)
+
+
+📖 DETAILED HELP:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Full guide: c:\Users\dell\OneDrive\Desktop\RAG3\DEBUGGING_GUIDE.md
+
+
+⚡ WHAT WAS FIXED:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  1. ✅ cleanup.bat
+     → Kills zombie processes
+     → Starts ONLY backend on 8002
+     → Prevents port conflicts
+
+  2. ✅ Frontend Error Handling
+     → Shows clear error messages
+     → "Retry" button to reconnect
+     → Tells user what to do
+
+  3. ✅ Memory Monitor (monitor_memory.py)
+     → Real-time memory tracking
+     → Detects memory leaks
+     → Alerts on high memory
+
+
+🎯 QUICK CHECKLIST:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Before Each Session:
+  □ Run cleanup.bat once
+  □ Wait for both windows to show (backend + frontend)
+  □ Open http://localhost:5173
+  □ (Optional) Run monitor_memory.py in another terminal
+
+  During Chat:
+  □ Send 10+ messages to test stability
+  □ Watch monitor for memory issues
+  □ If error appears, click "Retry"
+
+  If Stuck Again:
+  □ Run cleanup.bat
+  □ Wait 30 seconds
+  □ Refresh browser
+  □ Test again
+
+
+═══════════════════════════════════════════════════════════════════════════════
+
+Questions? See DEBUGGING_GUIDE.md for complete troubleshooting.
+
+═══════════════════════════════════════════════════════════════════════════════

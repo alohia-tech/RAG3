@@ -1,0 +1,256 @@
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║              INDEX VERIFICATION - STEP BY STEP GUIDE                           ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+This guide helps you verify that database indexes were created correctly
+and are actually improving performance.
+
+
+PREPARATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. Open Supabase Console:
+   https://app.supabase.com
+
+2. Select your RAG3 project
+
+3. Click: SQL Editor (left sidebar)
+
+4. Click: New Query (top right)
+
+5. Clear the template code
+
+6. Keep this guide open - you'll copy-paste SQL sections below
+
+
+STEP 1: CHECK IF INDEXES WERE CREATED (2 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Copy and paste SECTION 1 from VERIFY_INDEXES.sql
+
+Expected output (11 indexes should appear):
+
+  idx_chunks_document_id              ✓
+  idx_chunks_document_user            ✓
+  idx_chunks_embedding_vector         ✓ MOST IMPORTANT
+  idx_documents_status                ✓
+  idx_documents_user_id               ✓
+  idx_documents_user_status           ✓
+  idx_messages_created_at             ✓
+  idx_messages_thread_id              ✓
+  idx_messages_user_id                ✓
+  idx_threads_created_at              ✓
+  idx_threads_user_id                 ✓
+
+If you see ALL 11 indexes → Go to STEP 2
+If you see 0 indexes → Indexes not created, re-run create_indexes.sql
+
+
+STEP 2: CHECK INDEX SIZES (2 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Copy and paste SECTION 2 from VERIFY_INDEXES.sql
+
+Expected output (index sizes):
+
+  idx_chunks_embedding_vector    | 15 MB - 100 MB     ← LARGEST (expected)
+  idx_chunks_document_id         | 1 MB - 5 MB
+  idx_documents_user_id          | < 1 MB
+
+Interpretation:
+  ✓ Large vector index (15MB+) = Good! Storing many embeddings
+  ✓ Small foreign key indexes = Normal
+  ✗ All indexes < 1MB = Problem, check if data exists
+
+Check document count first:
+  SELECT COUNT(*) FROM documents;
+  SELECT COUNT(*) FROM chunks;
+
+  Should show: 100+ chunks at minimum
+
+
+STEP 3: CHECK INDEX USAGE (1 minute)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Copy and paste SECTION 3 from VERIFY_INDEXES.sql
+
+Expected output (shows how much indexes are used):
+
+  idx_chunks_embedding_vector    | Scans: 100+        ✓ GOOD
+  idx_chunks_document_id         | Scans: 50+         ✓ GOOD
+  idx_documents_user_id          | Scans: 50+         ✓ GOOD
+
+Interpretation:
+  ✓ High scan counts = Indexes are being used
+  ✓ Zero scans is OK if no searches yet (run search first)
+  ✗ Consistently zero = Index not being used
+
+
+STEP 4: TEST VECTOR SEARCH PERFORMANCE (3 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This is the MOST IMPORTANT test!
+
+Copy and paste SECTION 4 from VERIFY_INDEXES.sql
+
+BEFORE RUNNING:
+  Replace: 'YOUR_USER_ID' with your actual user ID
+
+  To find your user ID:
+  SELECT DISTINCT user_id FROM documents LIMIT 1;
+
+  Copy the returned UUID and paste it in the query
+
+AFTER RUNNING:
+  Look at the execution plan for one key thing:
+
+  Option 1 - GOOD (Using index):
+    "Plan" → "Node Type": "Index Scan using idx_chunks_embedding_vector"
+    "Planning Time": < 1ms
+    "Execution Time": < 100ms
+
+  Option 2 - BAD (Not using index):
+    "Plan" → "Node Type": "Seq Scan"
+    "Execution Time": > 1000ms
+    This means index is not being used!
+
+✓ If you see "Index Scan" and time < 100ms → Indexes are WORKING!
+✗ If you see "Seq Scan" or time > 1000ms → Indexes NOT WORKING
+
+
+STEP 5: CHECK COMPREHENSIVE STATS (2 minutes)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Copy and paste SECTION 7 from VERIFY_INDEXES.sql
+
+Expected output (table overview):
+
+  chunks      | total_indexes: 4-5  | total_scans: 100+ | percent_active: 100%
+  documents   | total_indexes: 3-4  | total_scans: 50+  | percent_active: 100%
+  messages    | total_indexes: 2-3  | total_scans: 50+  | percent_active: 100%
+
+This shows all indexes are active and being used!
+
+
+STEP 6: CHECK VECTOR EXTENSION (1 minute)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Copy and paste SECTION 9 from VERIFY_INDEXES.sql
+
+Expected output:
+  extname  | extversion
+  vector   | 0.5.0  (or similar)
+
+If you get NO RESULTS:
+  Vector extension not enabled!
+
+  Run this to enable it:
+    CREATE EXTENSION IF NOT EXISTS vector;
+
+  Then re-run SECTION 1 to verify indexes
+
+
+INTERPRETATION SUMMARY
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✓ ALL GOOD:
+  [1] 11 indexes shown
+  [2] idx_chunks_embedding_vector is 15MB+
+  [3] idx_scan counts are high (100+)
+  [4] EXPLAIN shows "Index Scan" and < 100ms
+  [5] percent_active = 100%
+  [9] vector extension exists
+
+  → Indexes are WORKING PERFECTLY!
+  → Your searches should be 50-70% faster now
+
+
+⚠️ SOME CONCERNS:
+  [4] EXPLAIN shows "Seq Scan" (not "Index Scan")
+  → Index exists but NOT being used
+  → Solution: Run VACUUM ANALYZE chunks;
+
+  [3] idx_scan = 0
+  → Index exists but no searches yet
+  → Normal! Will increase as you search
+
+  [2] Index size < 1MB
+  → Check if documents/chunks exist
+  → If not: Might be using different database
+
+
+✗ MAJOR PROBLEMS:
+  [1] Only 0-2 indexes shown
+  → Indexes not created
+  → Solution: Re-run create_indexes.sql
+
+  [9] Vector extension missing
+  → Need to enable it
+  → Solution: Run CREATE EXTENSION IF NOT EXISTS vector;
+  → Then create indexes again
+
+
+NEXT STEPS AFTER VERIFICATION
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+If indexes are working:
+  1. Restart backend: cleanup.bat
+  2. Test chat speed (should be faster)
+  3. Run: python monitor_memory.py
+  4. Send 10 messages and time them
+
+Expected improvement:
+  Before: 30-40 seconds per message
+  After: 10-15 seconds per message (50-70% faster!)
+
+
+TROUBLESHOOTING
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Problem: "Seq Scan" in EXPLAIN (not using index)
+
+Solution 1 - Optimize table:
+  VACUUM ANALYZE chunks;
+  Then re-run SECTION 4
+
+Solution 2 - Rebuild index:
+  REINDEX INDEX idx_chunks_embedding_vector;
+  Then re-run SECTION 4
+
+Solution 3 - Check index settings:
+  SELECT * FROM pg_indexes
+  WHERE indexname = 'idx_chunks_embedding_vector';
+
+  Should show: USING ivfflat
+
+
+Problem: Index size is < 1MB (seems too small)
+
+Check chunk count:
+  SELECT COUNT(*) FROM chunks;
+
+  If < 100: Might be a different database
+  If > 1000: Index should be larger, check storage
+
+
+Problem: Performance still slow after indexes
+
+Check 1 - Index scans are happening:
+  Run SECTION 3 again
+  idx_scan should be > 0
+
+Check 2 - Query plan is correct:
+  Run SECTION 4 again
+  Should show "Index Scan"
+
+Check 3 - Other bottleneck:
+  Might be LLM API, not database
+  Check monitor_memory.py output
+  Look at backend terminal for slow operations
+
+
+═══════════════════════════════════════════════════════════════════════════════
+
+For complete details, see VERIFY_INDEXES.sql
+
+═══════════════════════════════════════════════════════════════════════════════
