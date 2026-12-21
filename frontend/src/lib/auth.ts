@@ -1,76 +1,44 @@
 import { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./supabase";
+
+// Single source of truth for "who is logged in": the Supabase session.
+// supabase-js persists it and refreshes the access token automatically, so the
+// user id never changes and the token never silently expires.
 
 export interface User {
   id: string;
   email: string;
 }
 
+function toUser(session: Session | null): User | null {
+  return session ? { id: session.user.id, email: session.user.email ?? "" } : null;
+}
+
 export function useAuth() {
-  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
-  const [token, setToken] = useState<string | null>(null);
 
   useEffect(() => {
-    const token = localStorage.getItem("token");
-    if (token) {
-      setToken(token);
-      const userData = localStorage.getItem("user");
-      if (userData) {
-        setUser(JSON.parse(userData));
-      }
-    }
-    setLoading(false);
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setLoading(false);
+    });
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
   }, []);
 
-  return { user, loading, token };
+  return { user: toUser(session), loading, token: session?.access_token ?? null };
 }
 
-export async function signup(email: string, password: string) {
-  const response = await fetch(
-    `${import.meta.env.VITE_API_URL}/api/auth/signup`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Signup failed");
-  }
-
-  const data = await response.json();
-  localStorage.setItem("token", data.access_token);
-  localStorage.setItem("user", JSON.stringify({ id: data.user_id, email: data.email }));
-
-  return data;
+/** Current (auto-refreshed) access token, or null when logged out. */
+export async function getAccessToken(): Promise<string | null> {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
 }
 
-export async function login(email: string, password: string) {
-  const response = await fetch(
-    `${import.meta.env.VITE_API_URL}/api/auth/login`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    }
-  );
-
-  if (!response.ok) {
-    const error = await response.json();
-    throw new Error(error.detail || "Login failed");
-  }
-
-  const data = await response.json();
-  localStorage.setItem("token", data.access_token);
-  localStorage.setItem("user", JSON.stringify({ id: data.user_id, email: data.email }));
-
-  return data;
-}
-
-export function logout() {
+export async function logout() {
   localStorage.removeItem("token");
   localStorage.removeItem("user");
+  await supabase.auth.signOut();
 }

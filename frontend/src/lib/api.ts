@@ -1,4 +1,7 @@
-export const API_URL = 'http://localhost:8001'
+import { getAccessToken } from './auth'
+
+// Single backend port. Keep in sync with BACKEND_PORT in start_backend.ps1.
+export const API_URL = 'http://localhost:8002'
 
 export type Thread = { id: string; title: string; created_at: string; updated_at: string }
 export type Message = {
@@ -42,7 +45,7 @@ export async function uploadDocument(file: File): Promise<UploadResult> {
 }
 
 export async function authHeaders(): Promise<Record<string, string>> {
-  const token = localStorage.getItem('token')
+  const token = await getAccessToken()
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
 

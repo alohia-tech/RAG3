@@ -9,7 +9,7 @@ from supabase import Client
 
 from app.auth import CurrentUser, get_current_user
 from app.config import Settings, get_settings
-from app.deps import get_db, get_db_no_auth, get_test_user
+from app.deps import get_db
 from app.schemas import ChatRequest
 from app.services import llm as svc
 from app.services import retrieval
@@ -37,8 +37,8 @@ def sse(event: str, data: dict) -> str:
 @router.post("/chat")
 async def chat(
     body: ChatRequest,
-    user: CurrentUser = Depends(get_test_user),
-    db: Client = Depends(get_db_no_auth),
+    user: CurrentUser = Depends(get_current_user),
+    db: Client = Depends(get_db),
     settings: Settings = Depends(get_settings),
     client: AsyncOpenAI = Depends(get_openai),
 ):
@@ -52,6 +52,7 @@ async def chat(
             db.table("threads")
             .select("id")
             .eq("id", str(body.thread_id))
+            .eq("user_id", user.id)
             .execute()
             .data
         )
@@ -86,7 +87,7 @@ async def chat(
             failed = False
             # Fetch vocabulary once per turn for filter hints in the system prompt and tool schema
             try:
-                vocab_rows = db.table("documents").select("document_type,topics").execute().data or []
+                vocab_rows = db.table("documents").select("document_type,topics").eq("user_id", user.id).execute().data or []
                 from collections import Counter
                 from app.services.metadata_schema import DOCUMENT_TYPES
                 all_topics: list[str] = []
