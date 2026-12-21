@@ -39,6 +39,12 @@ async def check_record(
     existing_hash = record["content_hash"]
     document_id = record["document_id"]
 
+    # Stale record: the document it points to was deleted (or never finished
+    # inserting). Treat as a brand-new upload; record_upload will overwrite it.
+    doc = db.table("documents").select("id").eq("id", document_id).execute()
+    if not doc.data:
+        return "create", None
+
     if existing_hash == content_hash:
         # Same file, same content
         return "unchanged", document_id
@@ -55,8 +61,9 @@ async def record_upload(
     document_id: str,
 ) -> None:
     """Record a new upload in the record manager."""
-    # Upsert: insert if new, update if exists
-    db.table("record_manager").upsert({
+    # Replace any existing record for this user+filename (one row per file)
+    db.table("record_manager").delete().eq("user_id", user_id).eq("filename", filename).execute()
+    db.table("record_manager").insert({
         "user_id": user_id,
         "filename": filename,
         "content_hash": content_hash,
