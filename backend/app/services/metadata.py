@@ -11,7 +11,8 @@ from app.services.metadata_schema import DOCUMENT_TYPES, DocumentMetadata
 
 logger = logging.getLogger(__name__)
 
-_MAX_INPUT_CHARS = 6_000
+MAX_INPUT_CHARS = 6_000
+_MAX_INPUT_CHARS = MAX_INPUT_CHARS
 
 _SYSTEM_PROMPT = (
     "You are a document classifier. Analyse the document text below and return a "

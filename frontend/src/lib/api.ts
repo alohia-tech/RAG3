@@ -62,6 +62,16 @@ export async function listDocuments(): Promise<Doc[]> {
   return api('/api/documents')
 }
 
+export type Vocabulary = { document_types: string[]; topics: string[] }
+
+export async function getVocabulary(): Promise<Vocabulary> {
+  return api('/api/documents/vocabulary')
+}
+
+export async function reextractMetadata(id: string): Promise<Doc> {
+  return api(`/api/documents/${id}/metadata`, { method: 'POST' })
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   return api(`/api/documents/${id}`, { method: 'DELETE' })
 }

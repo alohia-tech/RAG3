@@ -36,8 +36,9 @@ This project is fully built and tested. All modules are implemented and verified
 - LLM-extracted metadata (type, topics, date, language)
 - Filtered search RPC
 - Documents page with badges & filter bar
-- Re-extract endpoint
-- **Status:** Live verified ✓
+- Re-extract endpoint (rebuilds text from stored chunks) + vocabulary endpoint
+- Unit tests: `backend/tests/test_metadata.py`
+- **Status:** Live verified ✓ (re-verified 2026-12-21 after wiring endpoints + UI into the mounted router/page)
 
 ### ✅ Module 5: Multi-Format Support [COMPLETE]
 - Docling parser for PDF, DOCX, HTML, TXT, MD

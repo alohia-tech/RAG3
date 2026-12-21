@@ -3,17 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { useAuth } from '../lib/auth';
-import { listDocuments, deleteDocument, uploadDocument } from '../lib/api';
+import {
+  listDocuments, deleteDocument, uploadDocument, getVocabulary, reextractMetadata,
+  type Doc, type Vocabulary,
+} from '../lib/api';
 
-interface Document {
-  id: string;
-  filename: string;
-  status: 'pending' | 'processing' | 'completed' | 'failed';
-  error?: string;
-  chunk_count: number;
-  size_bytes: number;
-  created_at: string;
-}
+type Document = Doc;
 
 export function DocumentsPage() {
   const { user, loading: authLoading } = useAuth();
@@ -25,11 +20,40 @@ export function DocumentsPage() {
   const [dragActive, setDragActive] = useState(false);
   const [uploadingDocId, setUploadingDocId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<Record<string, { stage: string; progress: number }>>({});
+  const [vocabulary, setVocabulary] = useState<Vocabulary>({ document_types: [], topics: [] });
+  const [typeFilter, setTypeFilter] = useState<string>('');
+  const [reextracting, setReextracting] = useState<string | null>(null);
+
+  const visibleDocuments = typeFilter ? documents.filter(d => d.document_type === typeFilter) : documents;
+
+  async function loadVocabulary() {
+    try {
+      setVocabulary(await getVocabulary());
+    } catch (error) {
+      console.error('Failed to load vocabulary:', error);
+    }
+  }
+
+  async function handleReextract(docId: string) {
+    try {
+      setReextracting(docId);
+      const updated = await reextractMetadata(docId);
+      setDocuments(prev => prev.map(d => (d.id === docId ? { ...d, ...updated } : d)));
+      if (updated.metadata_status === 'failed') alert('Metadata extraction failed - try again later');
+      loadVocabulary();
+    } catch (error) {
+      console.error('Re-extract failed:', error);
+      alert('Failed to re-extract metadata');
+    } finally {
+      setReextracting(null);
+    }
+  }
 
   // Load documents on mount (no auth required for testing)
   useEffect(() => {
     if (!authLoading) {
       loadDocuments();
+      loadVocabulary();
     }
   }, [authLoading]);
 
@@ -110,6 +134,7 @@ export function DocumentsPage() {
 
       // Immediately load fresh document list from server
       await loadDocuments();
+      loadVocabulary();
     } catch (error) {
       console.error('Upload failed:', error);
       alert('Failed to upload file');
@@ -214,36 +239,90 @@ export function DocumentsPage() {
         </Card>
       )}
 
+      {/* Type filter */}
+      {vocabulary.document_types.length > 0 && (
+        <div className="flex items-center gap-2 mb-4 text-sm">
+          <label htmlFor="type-filter" className="text-gray-600">Filter by type:</label>
+          <select
+            id="type-filter"
+            value={typeFilter}
+            onChange={(e) => setTypeFilter(e.target.value)}
+            className="border rounded px-2 py-1 bg-white"
+          >
+            <option value="">All types ({documents.length})</option>
+            {vocabulary.document_types.map(t => (
+              <option key={t} value={t}>
+                {t} ({documents.filter(d => d.document_type === t).length})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {/* Documents list */}
-      {loading ? (
+      {loading && documents.length === 0 ? (
         <p>Loading documents...</p>
       ) : documents.length === 0 ? (
         <p className="text-gray-500">No documents yet. Upload one to get started!</p>
+      ) : visibleDocuments.length === 0 ? (
+        <p className="text-gray-500">No documents of type "{typeFilter}".</p>
       ) : (
         <div className="space-y-3">
-          {documents.map(doc => (
-            <Card key={doc.id} className="p-4 flex justify-between items-center">
-              <div className="flex-1">
-                <h3 className="font-semibold">{doc.filename}</h3>
-                <div className="flex gap-4 text-sm text-gray-600 mt-1">
+          {visibleDocuments.map(doc => (
+            <Card key={doc.id} className="p-4 flex justify-between items-start gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-semibold break-all">{doc.filename}</h3>
+                  {doc.document_type && (
+                    <span className="rounded bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-800 capitalize">
+                      {doc.document_type}
+                    </span>
+                  )}
+                </div>
+                <div className="flex gap-4 text-sm text-gray-600 mt-1 flex-wrap">
                   <span>Status: <span className={`font-medium ${
                     doc.status === 'completed' ? 'text-green-600' :
                     doc.status === 'failed' ? 'text-red-600' :
                     'text-yellow-600'
                   }`}>{doc.status}</span></span>
                   <span>Chunks: {doc.chunk_count}</span>
-                  <span>Size: {(doc.size_bytes / 1024).toFixed(1)} KB</span>
+                  <span>Size: {((doc.size_bytes ?? 0) / 1024).toFixed(1)} KB</span>
+                  {doc.doc_date && <span>Date: {doc.doc_date}</span>}
+                  {doc.language && <span>Language: {doc.language.toUpperCase()}</span>}
                 </div>
+                {doc.metadata?.summary && (
+                  <p className="text-sm text-gray-700 mt-2">{doc.metadata.summary}</p>
+                )}
+                {doc.topics?.length > 0 && (
+                  <div className="flex gap-1 flex-wrap mt-2">
+                    {doc.topics.map(t => (
+                      <span key={t} className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-700">{t}</span>
+                    ))}
+                  </div>
+                )}
+                {doc.metadata_status === 'failed' && (
+                  <p className="text-xs text-amber-700 mt-1">Metadata extraction failed - try Re-extract.</p>
+                )}
                 {doc.error && <p className="text-sm text-red-600 mt-1">{doc.error}</p>}
               </div>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => handleDelete(doc.id)}
-                disabled={doc.status === 'processing' || doc.status === 'pending'}
-              >
-                Delete
-              </Button>
+              <div className="flex flex-col gap-2 shrink-0">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleReextract(doc.id)}
+                  disabled={doc.status !== 'completed' || reextracting !== null}
+                >
+                  {reextracting === doc.id ? 'Extracting...' : 'Re-extract'}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => handleDelete(doc.id)}
+                  disabled={doc.status === 'processing' || doc.status === 'pending'}
+                >
+                  Delete
+                </Button>
+              </div>
             </Card>
           ))}
         </div>
