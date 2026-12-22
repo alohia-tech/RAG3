@@ -3,10 +3,53 @@ import { API_URL, authHeaders } from './api'
 /** Module 7: what to offer after an answer whose document searches found nothing. */
 export type NextStep = { step: 'pick_document' | 'offer_web'; filename?: string }
 
+/** A tool step of the main agent. `id` is the tool call id; `reason` is the model's one-sentence why (plan 15). */
+export type ToolCallData = {
+  name: string
+  status: 'searching' | 'completed'
+  id?: string
+  reason?: string
+  count?: number
+  filters?: Record<string, unknown>
+  sub_query?: string
+  shortcut?: boolean
+  // analyze_document (plan 15)
+  filename?: string
+  task?: string
+  parts_read?: number[]
+  rounds?: number
+  mode?: 'inline' | 'parts'
+}
+
+/** An event from the full-document sub-agent, nested under the analyze_document step `parent_id`. */
+export type SubagentData = {
+  parent_id: string
+  kind: 'start' | 'tool_call' | 'thinking' | 'done'
+  // start
+  filename?: string
+  chars?: number
+  mode?: 'inline' | 'parts'
+  parts?: number
+  // tool_call
+  id?: string
+  name?: string
+  args?: { part?: number; parts?: number; query?: string }
+  reason?: string
+  status?: 'running' | 'done'
+  summary?: string
+  // thinking
+  text?: string
+  // done
+  report?: string
+  parts_read?: number[]
+  rounds?: number
+}
+
 export type ChatEvent =
   | { event: 'thread'; data: { thread_id: string } }
   | { event: 'delta'; data: { text: string } }
-  | { event: 'tool_call'; data: { name: string; status: 'searching' | 'completed'; count?: number; filters?: Record<string, unknown> } }
+  | { event: 'tool_call'; data: ToolCallData }
+  | { event: 'subagent'; data: SubagentData }
   | { event: 'done'; data: { sources?: string[]; next?: NextStep } }
   | { event: 'error'; data: { message: string } }
 

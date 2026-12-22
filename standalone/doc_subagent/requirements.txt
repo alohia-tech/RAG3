@@ -1,0 +1,5 @@
+openai>=1.40          # any OpenAI-compatible endpoint (OpenAI, Gemini, OpenRouter, a local server)
+# Optional:
+# langsmith           # traces the sub-agent run as its own span when installed
+# supabase            # only for SupabaseChunksLoader
+# pytest              # to run tests/

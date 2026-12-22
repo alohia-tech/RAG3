@@ -58,7 +58,7 @@ pytest -k test_name           # Run single test
 pytest -v                     # Verbose output
 
 # Answer-quality eval (plan 12): needs EVAL_EMAIL/EVAL_PASSWORD in .env or EVAL_ACCESS_TOKEN
-python -m evals.run_eval                  # all 26 cases, rules + AI judge
+python -m evals.run_eval                  # all 29 sample cases, rules + AI judge
 python -m evals.run_eval --no-judge --limit 5
 ```
 
@@ -100,6 +100,7 @@ backend/
 │       ├── metadata.py      # Metadata extraction
 │       ├── record_manager.py # Deduplication, content hashing
 │       ├── subagents.py     # Query decomposition, parallel search
+│       ├── doc_agent.py     # Full-document sub-agent behind analyze_document (plan 15)
 │       └── supabase_client.py # DB client init
 ├── evals/                   # Answer-quality eval: cases, rule checks, judge, runner (plan 12/13)
 ├── tests/                   # Unit tests (no DB calls; use fixtures)

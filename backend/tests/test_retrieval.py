@@ -201,6 +201,39 @@ def test_parallel_search_uses_shared_path(monkeypatch):
     assert {c["id"] for c in out} == {"q10", "q11", "q12", "q20", "q21"}
 
 
+def test_parallel_search_embeds_all_subqueries_in_one_call(monkeypatch):
+    # Plan 8: one batch embedding call for N sub-queries (rate-limit friendly), not N calls.
+    embed_calls = []
+
+    def fake_embed(s, qs):
+        embed_calls.append(list(qs))
+        return [[float(i)] for i in range(len(qs))]
+
+    monkeypatch.setattr(subagents, "embed_texts", fake_embed)
+    db = FakeDB(fn=lambda p: rows(1, prefix=p["query_text"]))
+    asyncio.run(subagents.parallel_search(db, make_settings(), ["a", "b", "c"]))
+    assert embed_calls == [["a", "b", "c"]]
+    # each sub-query's search gets its own vector (calls may finish in any order)
+    assert {p["query_text"]: p["query_embedding"] for _, p in db.calls} == {
+        "a": [0.0], "b": [1.0], "c": [2.0]}
+
+
+def test_parallel_search_runs_lookups_concurrently(monkeypatch):
+    # Plan 8: N DB lookups run at the same time, so 3 x 0.3 s lookups take ~0.3 s, not ~0.9 s.
+    import time
+    monkeypatch.setattr(subagents, "embed_texts", lambda s, qs: [[0.0] for _ in qs])
+
+    def slow(p):
+        time.sleep(0.3)
+        return rows(1, prefix=p["query_text"])
+
+    t0 = time.perf_counter()
+    out = asyncio.run(subagents.parallel_search(FakeDB(fn=slow), make_settings(), ["a", "b", "c"]))
+    elapsed = time.perf_counter() - t0
+    assert len(out) == 3
+    assert elapsed < 0.75, f"lookups ran one after another ({elapsed:.2f} s)"
+
+
 def test_parallel_search_survives_one_failing_subquery(monkeypatch):
     monkeypatch.setattr(subagents, "embed_texts", lambda s, qs: [[0.0] for _ in qs])
 

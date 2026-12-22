@@ -114,6 +114,7 @@ async def chat(
                 db=db,
                 search=tools.search,
                 vocabulary=tools.vocabulary,
+                filenames=tools.filenames,
                 sql_query=tools.sql_query,
                 web_search=tools.web_search,
                 redact_names=redact_names,

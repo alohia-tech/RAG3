@@ -63,6 +63,15 @@ class Settings(BaseSettings):
     subagent_count: int = 3   # number of sub-queries to generate and run in parallel
     subagent_model: str = ""  # LLM model for decomposition; defaults to llm_model when empty
 
+    # Plan 15 (PRD Module 8): full-document sub-agent behind the analyze_document tool
+    doc_agent_enabled: bool = True
+    doc_agent_model: str = ""            # empty -> subagent_model -> llm_model
+    doc_agent_max_rounds: int = 6        # tool rounds before it must write its report
+    doc_agent_inline_chars: int = 60000  # documents up to this size are given whole (1 call, no tools)
+    doc_agent_part_chars: int = 12000    # size of one part for read_part
+    doc_agent_max_parts_read: int = 14   # read_part cap per run
+    doc_agent_report_chars: int = 4000   # the report handed back to the main agent is cut to this
+
     # Plan 12: eval CLI (python -m evals.run_eval). Credentials are only read by the eval script.
     eval_judge_model: str = ""  # defaults to llm_model
     eval_email: str = ""

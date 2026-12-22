@@ -248,7 +248,7 @@ def test_import_csv_and_sample_and_template(api):
     bad = api.client.post("/api/evals/import",
                           files={"file": ("bad.csv", b"question,expected_answer\nQ?,\n", "text/csv")})
     assert bad.status_code == 400 and "row 2" in bad.json()["detail"]
-    assert len(api.client.get("/api/evals/sample").json()["cases"]) == 26
+    assert len(api.client.get("/api/evals/sample").json()["cases"]) == 29  # 26 + 3 plan-15 cases
     assert api.client.get("/api/evals/template.csv").text.startswith("question,expected_answer")
 
 

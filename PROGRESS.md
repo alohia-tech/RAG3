@@ -108,18 +108,39 @@ This project is fully built and tested. All modules are implemented and verified
   - Never shows a blank answer after a failed search.
   - Not run yet: the 26-sample eval with web off.
 
-### ✅ Module 8: Parallel Sub-Agents [COMPLETE]
+### ✅ Module 8: Sub-Agents [COMPLETE]
+
+**8b. Full-document sub-agent (the PRD's Module 8) — plan 15, built and live verified 2026-12-22**
+- The new `analyze_document` tool: the main model delegates whole-document tasks (summary, timeline, list
+  all X, comparison within one document) to an isolated sub-agent (`services/doc_agent.py`).
+- The sub-agent sees no chat history, no SQL or web, and no other documents. It reads a short document
+  whole in 1 call; a long one gets an outline of parts and tools `read_part` / `search_in_document`.
+  Only its report (≤ 4,000 chars) enters the main conversation.
+- Every tool call carries a one-sentence `reason`. The chat shows a collapsible "Steps" panel with the
+  sub-agent's steps nested under its parent step.
+- Live:
+  - handbook summary → inline, 1 sub-agent call;
+  - Alice timeline → 13 parts read in one turn, 2 rounds, 13 s;
+  - the dental whole-document check → not found → web offer;
+  - redaction works; facts still use `search_documents`.
+
+**8a. Parallel sub-queries (plan 8)**
 - Query decomposition into N sub-queries
 - Parallel batch embedding
 - Concurrent Supabase RPC calls
 - Result deduplication & merging
 - SSE events for each sub-query
 - **Status:** Live verified ✓
+  - Re-verified 2026-12-22: parallel search at 1.18× a single search, 2.7× faster than sequential.
+  - Fixed: parallel tool calls from Gemini were merged into one (400 error).
+  - The PRD's full-document sub-agent is 8b above (plan 15).
 
 ---
 
 ## 📋 To Do
 
+- [ ] Run the eval (29 sample cases, incl. the 3 full-document cases from plan 15) with web off and compare
+  with the last run. It needs about 160–220 model calls on the free quota.
 - [ ] **Plan 14: fix empty and ungrounded chat answers.** [.agent/plans/14.fix-empty-and-ungrounded-answers.md](.agent/plans/14.fix-empty-and-ungrounded-answers.md)
   - Written 2026-12-22; build later.
   - Removes the keyword→SQL shortcut, recovers from Gemini's `MALFORMED_FUNCTION_CALL` blank replies, never sends

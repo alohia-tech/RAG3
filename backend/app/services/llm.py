@@ -29,6 +29,8 @@ _BASE_SYSTEM_PROMPT = (
     "- 'What are my Python skills?' — searches text passages inside documents.\n"
     "- Use optional filters (document_type, topics, date_from, date_to, filename) when applicable.\n"
     "- If a filtered search returns nothing, retry without filters.\n\n"
+    "**Use `analyze_document` when the answer needs a WHOLE document** (summary, outline, list of all X "
+    "in it, timeline, comparison within one document); use `search_documents` for specific facts.\n\n"
     "**General rules:**\n"
     "- Always cite the source (document name).\n"
     "- If the documents don't contain the answer, say clearly that it is not in the user's documents. "
@@ -98,9 +100,45 @@ _REDACTION_NOTE = (
 )
 
 
-def make_tools(vocabulary: dict | None = None, *, web: bool = True) -> list:
+REASON_PROP = {
+    "type": "string",
+    "description": "One short sentence shown to the user: why you are calling this tool.",
+}
+MAX_FILENAME_ENUM = 200
+
+
+def _analyze_document_tool(filenames: list[str] | None) -> dict:
+    fname: dict = {"type": "string", "description": "Exact filename from the user's library."}
+    if filenames and len(filenames) <= MAX_FILENAME_ENUM:
+        fname["enum"] = list(filenames)
+    return {
+        "type": "function",
+        "function": {
+            "name": "analyze_document",
+            "description": (
+                "Read ONE whole document in a separate sub-agent and get back a report. Use for "
+                "summaries, outlines, timelines, 'list every/all ...' inside a document, comparing parts "
+                "of one document, or counting things in it. Not for single facts (use search_documents). "
+                "Pass a precise task."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filename": fname,
+                    "task": {"type": "string", "description": "What the sub-agent must find or produce."},
+                    "reason": REASON_PROP,
+                },
+                "required": ["filename", "task", "reason"],
+            },
+        },
+    }
+
+
+def make_tools(vocabulary: dict | None = None, *, web: bool = True, doc_agent: bool = False,
+               filenames: list[str] | None = None) -> list:
     """Tool schemas for the model. ``web=False`` leaves out `web_search` (Module 7: the web is
-    only offered after the user agrees to it)."""
+    only offered after the user agrees to it). ``doc_agent=True`` adds `analyze_document`
+    (plan 15). Every tool takes a required ``reason`` that the UI shows next to the step."""
     type_enum = (vocabulary or {}).get("document_types") or []
     type_prop: dict = {"type": "string", "description": "Filter to this document type only."}
     if type_enum:
@@ -182,6 +220,13 @@ def make_tools(vocabulary: dict | None = None, *, web: bool = True) -> list:
             },
         },
     ]
+    if doc_agent:
+        tools.append(_analyze_document_tool(filenames))
+    for t in tools:
+        params = t["function"]["parameters"]
+        params["properties"].setdefault("reason", REASON_PROP)
+        if "reason" not in params["required"]:
+            params["required"].append("reason")
     return tools if web else [t for t in tools if t["function"]["name"] != "web_search"]
 
 
@@ -225,7 +270,18 @@ def _accumulate_tool_calls(chunk, calls: dict[int, dict]) -> None:
     if not getattr(chunk, "choices", None):
         return
     for tc in chunk.choices[0].delta.tool_calls or []:
-        idx = tc.index if tc.index is not None else 0
+        if tc.index is not None:
+            idx = tc.index
+        else:
+            # Gemini sends parallel tool calls with index=None, each complete in its own delta.
+            # A delta with a new name (or a different id) starts a new call; without this, two
+            # calls merged into "search_documentssearch_documents" and the next request got a 400.
+            last = max(calls) if calls else -1
+            prev = calls.get(last)
+            new_name = bool(tc.function and tc.function.name)
+            starts_new = prev is None or (new_name and prev["name"]) or (
+                tc.id and prev["id"] and tc.id != prev["id"])
+            idx = last + 1 if starts_new else last
         slot = calls.setdefault(idx, {"id": None, "name": "", "arguments": "", "extra": None})
         if tc.id:
             slot["id"] = tc.id
@@ -320,6 +376,7 @@ async def stream_chat(
     on_tool_result: Callable[[str, str], None] | None = None,
     allow_web: bool = False,
     only_filename: str | None = None,
+    filenames: list[str] | None = None,
 ) -> AsyncIterator[dict]:
     """Yield {"event", "data"} dicts for one user turn (delta / tool_call / done).
 
@@ -333,7 +390,13 @@ async def stream_chat(
 
     ``on_tool_result(tool_name, text)`` (plan 12) receives exactly what each tool handed the model,
     so the eval can judge whether the answer is supported by it.
+
+    Plan 15: with ``settings.doc_agent_enabled`` (and a ``db``), the model can call
+    ``analyze_document``, which runs ``doc_agent.run`` in an isolated sub-agent. Its events are
+    relayed as ``subagent`` events with ``parent_id`` = the tool call id; only its report enters
+    this conversation. ``filenames`` (the user's completed documents) become the tool's enum.
     """
+    from app.services import doc_agent as doc_agent_svc
     from app.services import subagents
     from app.services import web_search as web_search_svc
     from app.services.redaction import StreamRedactor, redact_text
@@ -353,7 +416,8 @@ async def stream_chat(
     messages = build_messages(history, text, vocabulary, web=web_mode)
     if redacting:
         messages[0]["content"] += _REDACTION_NOTE
-    tools = make_tools(vocabulary, web=web_mode == "on")
+    doc_agent_on = bool(getattr(settings, "doc_agent_enabled", False)) and db is not None
+    tools = make_tools(vocabulary, web=web_mode == "on", doc_agent=doc_agent_on, filenames=filenames)
     if allow_web:
         # The user already saw "not in your documents" and agreed to the web: only the web tool,
         # or none when web search isn't configured (the prompt then says so).
@@ -437,6 +501,12 @@ async def stream_chat(
             name = tc["function"]["name"]
             results: list[dict] = []
             active_filters: dict = {}
+            try:
+                call_args = json.loads(tc["function"]["arguments"] or "{}")
+            except json.JSONDecodeError:
+                call_args = {}
+            # Plan 15: every step carries its call id and the model's one-sentence reason (shown in the UI)
+            meta = {"id": tc["id"], "reason": red(str(call_args.get("reason") or ""))}
 
             if name == "search_documents" and search:
                 try:
@@ -467,7 +537,7 @@ async def stream_chat(
                     # Emit a searching event for each sub-query
                     for sq in sub_queries:
                         yield {"event": "tool_call", "data": {
-                            "name": name, "status": "searching",
+                            **meta, "name": name, "status": "searching",
                             "sub_query": red(sq), "filters": shown_filters,
                         }}
 
@@ -490,7 +560,7 @@ async def stream_chat(
                     # Emit completed event for each sub-query
                     for sq in sub_queries:
                         yield {"event": "tool_call", "data": {
-                            "name": name, "status": "completed",
+                            **meta, "name": name, "status": "completed",
                             "sub_query": red(sq), "count": len(results), "filters": shown_filters,
                         }}
 
@@ -510,31 +580,62 @@ async def stream_chat(
                 try:
                     args = json.loads(tc["function"]["arguments"])
                     sql = args.get("sql", "")
-                    yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
+                    yield {"event": "tool_call", "data": {**meta, "name": name, "status": "searching", "filters": {}}}
                     out = await asyncio.to_thread(sql_query, sql)
-                    yield {"event": "tool_call", "data": {"name": name, "status": "completed", "count": 0, "filters": {}}}
+                    yield {"event": "tool_call", "data": {**meta, "name": name, "status": "completed", "count": 0, "filters": {}}}
                     if not str(out).startswith(("Query rejected", "Query failed")):
                         sources.append(LIBRARY_SOURCE)
                 except Exception as exc:
                     out = f"Query failed: {type(exc).__name__}"
 
+            elif name == "analyze_document" and doc_agent_on and not allow_web:
+                # Plan 15: delegate a whole-document task to an isolated sub-agent; only its report
+                # comes back into this conversation.
+                filename = only_filename or str(call_args.get("filename") or "")
+                task = str(call_args.get("task") or text)
+                searched_file = filename or searched_file
+                yield {"event": "tool_call", "data": {**meta, "name": name, "status": "searching",
+                                                       "filename": red(filename), "task": red(task),
+                                                       "filters": {}}}
+                report, info = "", {}
+                async for ev in doc_agent_svc.run(client, settings, db, user_id, filename=filename,
+                                                  task=task, question=text, search=search, red=red):
+                    if ev["kind"] == "start" and ev.get("_filename"):
+                        filename = ev["_filename"]  # the real name, e.g. for the Module 7 web offer
+                        searched_file = filename
+                    if ev["kind"] == "done":
+                        report, info = ev["report"], ev
+                    yield {"event": "subagent", "data": {"parent_id": tc["id"],
+                                                         **{k: v for k, v in ev.items() if not k.startswith("_")}}}
+                failed = report.startswith((doc_agent_svc.NOT_FOUND_PREFIX, doc_agent_svc.FAILED_PREFIX))
+                yield {"event": "tool_call", "data": {**meta, "name": name, "status": "completed",
+                                                       "filename": red(filename), "filters": {},
+                                                       "parts_read": info.get("parts_read", []),
+                                                       "rounds": info.get("rounds", 0), "mode": info.get("mode"),
+                                                       "count": 0 if failed else 1}}
+                out = f"Report from the document sub-agent on {filename}:\n{report}"
+                doc_searches += 1
+                if not failed:
+                    doc_results += 1
+                    sources.append(filename)
+
             elif name == "web_search" and web_search and web_mode == "on":
                 try:
                     args = json.loads(tc["function"]["arguments"])
                     query = red(args.get("query", ""))
-                    yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
+                    yield {"event": "tool_call", "data": {**meta, "name": name, "status": "searching", "filters": {}}}
                     web_results = await asyncio.to_thread(web_search, query)
                     results = web_results
                     out = web_search_svc.format_results(web_results)
                     web_used = True
                     sources.extend(r["url"] for r in web_results if r.get("url"))
-                    yield {"event": "tool_call", "data": {"name": name, "status": "completed", "count": len(results), "filters": {}}}
+                    yield {"event": "tool_call", "data": {**meta, "name": name, "status": "completed", "count": len(results), "filters": {}}}
                 except Exception as exc:
                     out = f"Web search failed: {type(exc).__name__}"
 
             else:
                 out = f"Unknown tool: {name}"
-                yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
+                yield {"event": "tool_call", "data": {**meta, "name": name, "status": "searching", "filters": {}}}
 
             # SQL and web results are plain strings; search results were redacted above
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": red(out)})

@@ -44,6 +44,9 @@ async def run_case(case: EvalCase, ctx: EvalContext) -> CaseResult:
             thread_id=f"eval-{ctx.run_id}", user_id=ctx.user_id, db=ctx.db,
             search=ctx.tools.search, vocabulary=ctx.tools.vocabulary,
             sql_query=ctx.tools.sql_query, web_search=ctx.tools.web_search,
+            # Plan 15: analyze_document's filename enum; its sub-agent events ("subagent") are
+            # ignored below, and its report reaches the judge through on_tool_result.
+            filenames=getattr(ctx.tools, "filenames", None),
             on_tool_result=lambda tool, text: context.append({"tool": tool, "text": text}),
             # Module 7: the "Allow web search" option = the user agreed to a web search
             allow_web=ctx.tools.web_search is not None,

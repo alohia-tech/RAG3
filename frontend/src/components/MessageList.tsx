@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Message } from '@/lib/api'
 import type { ChatOptions, NextStep } from '@/lib/sse'
+import { stepLabel, subStepLabel, type Step } from '@/lib/steps'
 
 export type UiMessage = Pick<Message, 'role' | 'content'> & {
   id: string
@@ -11,6 +12,71 @@ export type UiMessage = Pick<Message, 'role' | 'content'> & {
   next?: NextStep
   /** the question this answer is for (resent by the follow-up buttons) */
   question?: string
+  /** Plan 15: the agent's tool steps (with reasons) and the sub-agent's nested steps; this session only */
+  steps?: Step[]
+  streaming?: boolean
+}
+
+function Spin({ done }: { done: boolean }) {
+  return done
+    ? <span aria-label="done" className="text-green-600">✓</span>
+    : <span aria-label="running" className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-neutral-300 border-t-neutral-600" />
+}
+
+/** Collapsible "Steps" panel: open while the answer streams, collapsed once it is done. */
+function StepsPanel({ steps, streaming }: { steps: Step[]; streaming: boolean }) {
+  const [open, setOpen] = useState(streaming)
+  useEffect(() => { setOpen(streaming) }, [streaming])
+  return (
+    <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}
+             className="mb-2 rounded border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700">
+      <summary className="cursor-pointer select-none font-medium">Steps ({steps.length})</summary>
+      <ol className="mt-2 flex flex-col gap-2">
+        {steps.map((s) => (
+          <li key={s.id}>
+            <div className="flex items-start gap-2">
+              <Spin done={s.status === 'done'} />
+              <div className="min-w-0">
+                <span>{stepLabel(s)}</span>
+                {s.reason && <span className="text-neutral-500"> — {s.reason}</span>}
+                {s.subQueries.length > 1 && (
+                  <div className="text-neutral-500">{s.subQueries.length} parallel searches: {s.subQueries.map((q) => `“${q}”`).join(', ')}</div>
+                )}
+                {s.name === 'analyze_document' && s.task && <div className="text-neutral-500">Task: {s.task}</div>}
+              </div>
+            </div>
+            {s.name === 'analyze_document' && (s.mode || s.children.length > 0) && (
+              <div className="ml-5 mt-1 flex flex-col gap-1 border-l-2 border-neutral-200 pl-3">
+                {s.mode === 'inline' && <div className="text-neutral-500">Short document: read whole in one pass{s.chars ? ` (${s.chars.toLocaleString()} chars)` : ''}</div>}
+                {s.mode === 'parts' && <div className="text-neutral-500">Long document: {s.parts} parts{s.chars ? `, ${s.chars.toLocaleString()} chars` : ''}; the sub-agent picks what to read</div>}
+                {s.children.map((c) => (
+                  <div key={c.id} className="flex items-start gap-2">
+                    <Spin done={c.status === 'done'} />
+                    <div className="min-w-0">
+                      <span>{subStepLabel(c)}</span>
+                      {c.reason && <span className="text-neutral-500"> — {c.reason}</span>}
+                      {c.summary && <span className="text-neutral-400"> · {c.summary}</span>}
+                    </div>
+                  </div>
+                ))}
+                {s.thinking.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer text-neutral-500">Sub-agent notes</summary>
+                    <div className="mt-1 whitespace-pre-wrap text-neutral-600">{s.thinking.join('\n\n')}</div>
+                  </details>
+                )}
+                {s.report !== undefined && (
+                  <div className="text-neutral-500">
+                    Report ready{s.partsRead && s.partsRead.length ? ` · ${s.partsRead.length} part${s.partsRead.length === 1 ? '' : 's'} read` : ''}{s.rounds ? ` · ${s.rounds} round${s.rounds === 1 ? '' : 's'}` : ''}
+                  </div>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
 }
 
 const TOOL_LABEL: Record<string, string> = {
@@ -95,6 +161,9 @@ export default function MessageList({
         {messages.length === 0 && <p className="mt-20 text-center text-neutral-500">Ask something to get started.</p>}
         {messages.map((m) => (
           <div key={m.id} className={m.role === 'user' ? 'self-end rounded-2xl bg-neutral-900 px-4 py-2 text-white' : 'self-start'}>
+            {m.role === 'assistant' && m.steps && m.steps.length > 0 && (
+              <StepsPanel steps={m.steps} streaming={!!m.streaming} />
+            )}
             {m.role === 'assistant' ? (
               <div className="prose prose-sm max-w-none whitespace-pre-wrap"><ReactMarkdown>{m.content.replace(/\n{3,}/g, '\n\n')}</ReactMarkdown></div>
             ) : (
@@ -113,7 +182,8 @@ export default function MessageList({
             )}
           </div>
         ))}
-        {searching && (
+        {/* the per-tool pill only until the first step shows up in the Steps panel */}
+        {searching && !(messages[messages.length - 1]?.steps?.length) && (
           <span className="self-start rounded bg-blue-100 px-2 py-0.5 text-xs text-blue-800">
             {TOOL_LABEL[searchTool] ?? '🔎 Searching'}{searchTool === 'search_documents' ? filterText : ''}…
           </span>

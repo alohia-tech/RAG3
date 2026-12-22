@@ -17,7 +17,7 @@ from evals.schema import CATEGORIES, CASES_PATH, CaseResult, EvalCase, JudgeVerd
 
 def test_dataset_parses_and_covers_every_category():
     cases = load_cases()
-    assert len(cases) == 26
+    assert len(cases) == 29  # 26 + 3 full-document cases (plan 15)
     ids = [c.id for c in cases]
     assert len(ids) == len(set(ids))
     assert {c.category for c in cases} == set(CATEGORIES)
@@ -292,6 +292,25 @@ def test_run_case_detects_sql_shortcut_and_judge_error():
     r = asyncio.run(run_case(_case(must_contain=[["24"]]), _ctx(events, judge_fn=broken_judge, judge_model="m")))
     assert r.routed_to_sql_shortcut and r.tools_used == ["query_data"]
     assert not r.correct and r.judge_error.startswith("ValueError")
+
+
+def test_run_case_with_document_subagent_events():
+    # Plan 15: nested "subagent" events don't leak into the answer; the report is the judge's context
+    events = [
+        {"event": "tool_call", "data": {"name": "analyze_document", "id": "a1", "status": "searching"}},
+        {"event": "subagent", "data": {"parent_id": "a1", "kind": "start", "mode": "parts"}},
+        {"event": "subagent", "data": {"parent_id": "a1", "kind": "thinking", "text": "Reading part 7"}},
+        {"event": "subagent", "data": {"parent_id": "a1", "kind": "done", "report": "Hatter, March Hare, Dormouse"}},
+        {"event": "tool_call", "data": {"name": "analyze_document", "id": "a1", "status": "completed"}},
+        {"event": "delta", "data": {"text": "The Hatter, the March Hare and the Dormouse."}},
+        {"event": "done", "data": {"sources": ["alice.pdf"]}},
+    ]
+    report = "Report from the document sub-agent on alice.pdf:\nHatter, March Hare, Dormouse"
+    ctx = _ctx(events, [("analyze_document", report)])
+    r = asyncio.run(run_case(_case(must_contain=[["hatter"], ["dormouse"]], source="alice.pdf"), ctx))
+    assert r.answer == "The Hatter, the March Hare and the Dormouse."
+    assert r.tools_used == ["analyze_document"] and r.context == [{"tool": "analyze_document", "text": report}]
+    assert r.rules.passed
 
 
 def test_run_case_empty_answer_not_judged():

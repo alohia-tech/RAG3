@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, listDocuments, type Message, type Thread } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
 import { streamChat, type ChatOptions } from '@/lib/sse'
+import { applySubagent, applyToolCall } from '@/lib/steps'
 import ThreadList from '@/components/ThreadList'
 import MessageList, { type UiMessage } from '@/components/MessageList'
 import ChatInput from '@/components/ChatInput'
@@ -62,7 +63,7 @@ export default function Chat() {
     setMessages((m) => [
       ...m.map((x) => (x.next ? { ...x, next: undefined } : x)), // older offers are answered now
       { id: crypto.randomUUID(), role: 'user', content: label },
-      { id: assistantId, role: 'assistant', content: '', redacted: redact, question: text },
+      { id: assistantId, role: 'assistant', content: '', redacted: redact, question: text, steps: [], streaming: true },
     ])
     const patch = (fn: (m: UiMessage) => UiMessage) =>
       setMessages((all) => all.map((m) => (m.id === assistantId ? fn(m) : m)))
@@ -74,11 +75,17 @@ export default function Chat() {
         } else if (ev.event === 'delta') {
           patch((m) => ({ ...m, content: m.content + ev.data.text }))
         } else if (ev.event === 'tool_call') {
+          const d = ev.data
+          patch((m) => ({ ...m, steps: applyToolCall(m.steps ?? [], d) }))
           setSearching(ev.data.status === 'searching')
           if (ev.data.status === 'searching') {
             setSearchTool(ev.data.name || 'search_documents')
             setSearchFilters(ev.data.filters ?? {})
           }
+        } else if (ev.event === 'subagent') {
+          // Plan 15: the document sub-agent's steps, nested under their analyze_document step
+          const d = ev.data
+          patch((m) => ({ ...m, steps: applySubagent(m.steps ?? [], d) }))
         } else if (ev.event === 'done') {
           const sources = ev.data.sources ?? []
           const next = ev.data.next
@@ -90,6 +97,7 @@ export default function Chat() {
     } catch (e) {
       setError(String(e))
     } finally {
+      patch((m) => ({ ...m, streaming: false }))
       setStreaming(false)
       setSearching(false)
       setSearchFilters({})
