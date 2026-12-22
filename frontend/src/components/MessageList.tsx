@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Message } from '@/lib/api'
 
-export type UiMessage = Pick<Message, 'role' | 'content'> & { id: string; sources?: string[] }
+export type UiMessage = Pick<Message, 'role' | 'content'> & { id: string; sources?: string[]; redacted?: boolean }
 
 export default function MessageList({ messages, searching, searchFilters }: {
   messages: UiMessage[]
@@ -24,6 +24,9 @@ export default function MessageList({ messages, searching, searchFilters }: {
               <div className="prose prose-sm max-w-none whitespace-pre-wrap"><ReactMarkdown>{m.content}</ReactMarkdown></div>
             ) : (
               <p className="whitespace-pre-wrap">{m.content}</p>
+            )}
+            {m.redacted && m.role === 'assistant' && (
+              <span className="mt-1 inline-block rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">🔒 Redacted</span>
             )}
             {m.sources && m.sources.length > 0 && (
               <p className="mt-1 text-xs text-neutral-500">Sources: {m.sources.join(', ')}</p>

@@ -48,6 +48,13 @@ This project is fully built and tested. All modules are implemented and verified
 - Unit tests: `backend/tests/test_extract.py`
 - **Status:** Live verified ✓ (rebuilt 2026-12-21)
 
+### ✅ Redacted chat answers [COMPLETE] — plan 10
+- "🔒 Redact" toggle in the chat box (off by default, remembered per browser)
+- Emails, phones, cards (Luhn), IBANs, IDs (SSN/PAN/Aadhaar/NI), IPs and names from document `entities` → placeholders
+- Redacted before the LLM sees tool output, and again on the streamed answer, tool events and sources
+- Unit tests: `backend/tests/test_redaction.py`
+- **Status:** Live verified ✓ (2026-12-21)
+
 ### ✅ Module 6: Hybrid Search + Reranking [COMPLETE]
 - BM25 keyword search (tsvector + GIN)
 - pgvector semantic search

@@ -11,12 +11,13 @@ export type ChatEvent =
 export async function* streamChat(
   message: string,
   threadId: string | null,
+  redact = false,
   signal?: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
   const res = await fetch(`${API_URL}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-    body: JSON.stringify({ message, thread_id: threadId }),
+    body: JSON.stringify({ message, thread_id: threadId, redact }),
     signal,
   })
   if (!res.ok || !res.body) throw new Error(`${res.status} ${await res.text()}`)

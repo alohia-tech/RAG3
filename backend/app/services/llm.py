@@ -54,6 +54,13 @@ def build_system_prompt(vocabulary: dict | None = None) -> str:
 
 SYSTEM_PROMPT = _BASE_SYSTEM_PROMPT  # backwards compat
 
+_REDACTION_NOTE = (
+    "\n\n## Redaction is ON\n"
+    "Some details in tool results are replaced by placeholders such as [NAME], [EMAIL], [PHONE], "
+    "[CARD], [IBAN], [ID] or [IP]. Keep placeholders exactly as written. Never guess, reconstruct "
+    "or reveal the original values, and do not write personal names, emails or numbers yourself."
+)
+
 
 def make_tools(vocabulary: dict | None = None) -> list:
     type_enum = (vocabulary or {}).get("document_types") or []
@@ -257,13 +264,35 @@ async def stream_chat(
     vocabulary: dict | None = None,
     sql_query: Callable[[str], str] | None = None,
     web_search: Callable[[str], list[dict]] | None = None,
+    redact_names: set[str] | None = None,
+    on_tool_result: Callable[[str, str], None] | None = None,
 ) -> AsyncIterator[dict]:
-    """Yield {"event", "data"} dicts for one user turn (delta / tool_call / done)."""
+    """Yield {"event", "data"} dicts for one user turn (delta / tool_call / done).
+
+    ``redact_names`` not None turns on redaction (plan 10): document data is redacted before
+    the model sees it, and the streamed answer passes through a StreamRedactor.
+
+    ``on_tool_result(tool_name, text)`` (plan 12) receives exactly what each tool handed the model,
+    so the eval can judge whether the answer is supported by it.
+    """
     from app.services import subagents
     from app.services import web_search as web_search_svc
+    from app.services.redaction import StreamRedactor, redact_text
     from app.services.retrieval import SearchFilters
 
+    redacting = redact_names is not None
+    red = (lambda s: redact_text(s, redact_names)) if redacting else (lambda s: s)
+    streamer = StreamRedactor(redact_names) if redacting else None
+
+    def emit(piece: str) -> str:
+        return streamer.feed(piece) if streamer else piece
+
+    def flush() -> str:
+        return streamer.flush() if streamer else ""
+
     messages = build_messages(history, text, vocabulary)
+    if redacting:
+        messages[0]["content"] += _REDACTION_NOTE
     tools = make_tools(vocabulary)
     sources: list[str] = []
 
@@ -272,18 +301,23 @@ async def stream_chat(
     if sql_query is not None and _DATA_INTENT.search(text):
         _sql = "SELECT * FROM documents ORDER BY id DESC"
         _result = sql_query(_sql)
+        if on_tool_result:
+            on_tool_result("query_data_shortcut", red(_result))
         yield {"event": "tool_call", "data": {"tool": "query_data", "status": "searching"}}
         yield {"event": "tool_call", "data": {"tool": "query_data", "status": "completed"}}
         messages[-1]["content"] = (
-            f"[Document library data from SQL query]\n{_result}\n\n"
+            f"[Document library data from SQL query]\n{red(_result)}\n\n"
             f"Using only the data above, answer this question: {text}"
         )
         async for chunk in _complete(client, settings.llm_model, messages, None,
                                      langsmith_extra={"metadata": {"ls_provider": "openai-compatible",
                                                                    "ls_model_name": settings.llm_model}}):
-            piece = delta_text(chunk)
+            piece = emit(delta_text(chunk))
             if piece:
                 yield {"event": "delta", "data": {"text": piece}}
+        tail = flush()
+        if tail:
+            yield {"event": "delta", "data": {"text": tail}}
         yield {"event": "done", "data": {"sources": []}}
         return
 
@@ -301,8 +335,13 @@ async def stream_chat(
             piece = delta_text(chunk)
             if piece:
                 content += piece
-                yield {"event": "delta", "data": {"text": piece}}
+                safe = emit(piece)
+                if safe:
+                    yield {"event": "delta", "data": {"text": safe}}
             _accumulate_tool_calls(chunk, calls)
+        tail = flush()
+        if tail:
+            yield {"event": "delta", "data": {"text": tail}}
         if not calls:
             break
 
@@ -334,6 +373,9 @@ async def stream_chat(
                         filename=args.get("filename"),
                     )
                     active_filters = {k: v for k, v in filters.model_dump().items() if v}
+                    shown_filters = {k: (red(v) if isinstance(v, str) else
+                                         [red(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v)
+                                     for k, v in active_filters.items()}
 
                     # Decompose into sub-queries and fan out in parallel
                     decomp_model = settings.subagent_model or settings.llm_model
@@ -345,7 +387,7 @@ async def stream_chat(
                     for sq in sub_queries:
                         yield {"event": "tool_call", "data": {
                             "name": name, "status": "searching",
-                            "sub_query": sq, "filters": active_filters,
+                            "sub_query": red(sq), "filters": shown_filters,
                         }}
 
                     # Run all sub-queries in parallel
@@ -367,9 +409,12 @@ async def stream_chat(
                     for sq in sub_queries:
                         yield {"event": "tool_call", "data": {
                             "name": name, "status": "completed",
-                            "sub_query": sq, "count": len(results), "filters": active_filters,
+                            "sub_query": red(sq), "count": len(results), "filters": shown_filters,
                         }}
 
+                    if redacting:
+                        results = [{**r, "content": red(r.get("content") or ""),
+                                    "filename": red(r.get("filename") or "")} for r in results]
                     out = format_results(results)
                     if not results and active_filters:
                         out += f"\n\n[Filters applied: {active_filters}. Consider retrying without filters.]"
@@ -403,6 +448,9 @@ async def stream_chat(
                 out = f"Unknown tool: {name}"
                 yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
 
-            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": out})
+            # SQL and web results are plain strings; search results were redacted above
+            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": red(out)})
+            if on_tool_result:
+                on_tool_result(name, red(out))
 
-    yield {"event": "done", "data": {"sources": list(dict.fromkeys(sources))}}
+    yield {"event": "done", "data": {"sources": list(dict.fromkeys(red(s) for s in sources))}}

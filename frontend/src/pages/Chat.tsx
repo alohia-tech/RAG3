@@ -43,19 +43,19 @@ export default function Chat() {
       .catch((e) => setError(String(e)))
   }, [activeId])
 
-  async function send(text: string) {
+  async function send(text: string, redact = false) {
     setError(null)
     setStreaming(true)
     const assistantId = crypto.randomUUID()
     setMessages((m) => [
       ...m,
       { id: crypto.randomUUID(), role: 'user', content: text },
-      { id: assistantId, role: 'assistant', content: '' },
+      { id: assistantId, role: 'assistant', content: '', redacted: redact },
     ])
     const patch = (fn: (m: UiMessage) => UiMessage) =>
       setMessages((all) => all.map((m) => (m.id === assistantId ? fn(m) : m)))
     try {
-      for await (const ev of streamChat(text, activeId)) {
+      for await (const ev of streamChat(text, activeId, redact)) {
         if (ev.event === 'thread') {
           justCreated.current = ev.data.thread_id
           setActiveId(ev.data.thread_id)

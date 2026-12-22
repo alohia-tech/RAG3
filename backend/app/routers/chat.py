@@ -12,9 +12,7 @@ from app.config import Settings, get_settings
 from app.deps import get_db
 from app.schemas import ChatRequest
 from app.services import llm as svc
-from app.services import retrieval
-from app.services import sql_tool
-from app.services import web_search as web_search_svc
+from app.services.chat_context import build_turn_tools
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -85,20 +83,18 @@ async def chat(
 
             parts: list[str] = []
             failed = False
-            # Fetch vocabulary once per turn for filter hints in the system prompt and tool schema
-            try:
-                vocab_rows = db.table("documents").select("document_type,topics").eq("user_id", user.id).execute().data or []
-                from collections import Counter
-                from app.services.metadata_schema import DOCUMENT_TYPES
-                all_topics: list[str] = []
-                for r in vocab_rows:
-                    all_topics.extend(r.get("topics") or [])
-                vocabulary = {
-                    "document_types": sorted(DOCUMENT_TYPES),
-                    "topics": [t for t, _ in Counter(all_topics).most_common(20)],
-                }
-            except Exception:
-                vocabulary = None
+            # Vocabulary + tool callbacks (shared with the eval runner, plan 12)
+            tools = build_turn_tools(db, settings, user.id)
+
+            # Plan 10: names to redact come from the user's documents' extracted entities
+            redact_names = None
+            if body.redact:
+                from app.services.redaction import build_name_set
+                meta_rows = (db.table("documents").select("metadata")
+                             .eq("user_id", user.id).execute().data or [])
+                redact_names = build_name_set(
+                    e for r in meta_rows for e in ((r.get("metadata") or {}).get("entities") or [])
+                )
 
             async for ev in svc.stream_chat(
                 client,
@@ -108,10 +104,11 @@ async def chat(
                 thread_id=thread_id,
                 user_id=user.id,
                 db=db,
-                search=lambda q, f=None: retrieval.search(db, settings, q, f),
-                vocabulary=vocabulary,
-                sql_query=lambda s: sql_tool.run_query(db, s),
-                web_search=lambda q: web_search_svc.search_web(q, settings),
+                search=tools.search,
+                vocabulary=tools.vocabulary,
+                sql_query=tools.sql_query,
+                web_search=tools.web_search,
+                redact_names=redact_names,
             ):
                 if ev["event"] == "delta":
                     parts.append(ev["data"]["text"])
