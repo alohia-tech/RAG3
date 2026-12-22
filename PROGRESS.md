@@ -106,7 +106,7 @@ This project is fully built and tested. All modules are implemented and verified
     with `gemini-3.1-flash-lite`: clickable URL sources; "No thanks" sends nothing.
   - Friendly chat errors for quota (429), overload (5xx) and timeouts; 60 s LLM timeout; 15 s rerank timeout.
   - Never shows a blank answer after a failed search.
-  - Not run yet: the 26-sample eval with web off.
+  - Eval with web off: run under plan 14 (24/24 graded cases pass).
 
 ### ✅ Module 8: Sub-Agents [COMPLETE]
 
@@ -139,18 +139,14 @@ This project is fully built and tested. All modules are implemented and verified
 
 ## 📋 To Do
 
-- [ ] Run the eval (29 sample cases, incl. the 3 full-document cases from plan 15) with web off and compare
-  with the last run. It needs about 160–220 model calls on the free quota.
-- [ ] **Plan 14: fix empty and ungrounded chat answers.** [.agent/plans/14.fix-empty-and-ungrounded-answers.md](.agent/plans/14.fix-empty-and-ungrounded-answers.md)
-  - Written 2026-12-22; build later.
-  - Removes the keyword→SQL shortcut, recovers from Gemini's `MALFORMED_FUNCTION_CALL` blank replies, never sends
-    a blank answer ("I couldn't find this in your documents."), and makes the model search before answering
-    document questions.
-  - Target on the 26 sample questions: accuracy ≥ 90%, abstention recall ≥ 85%, 0 invented answers. Today it's
-    65% accuracy and 14% abstention recall after Module 6.
+- [ ] Finish the 29-case eval: grade fe-invoice, fe-sister, doc-hb-summary, doc-alice-teaparty, doc-hb-dental
+  (`python -m evals.run_eval --sleep 25 --ids ...`) once the daily Gemini quota resets.
+- [x] **Plan 14: fix empty and ungrounded chat answers** — built 2026-12-22. [.agent/plans/14.fix-empty-and-ungrounded-answers.md](.agent/plans/14.fix-empty-and-ungrounded-answers.md)
+  - Removed the keyword→SQL shortcut; blank Gemini replies get one tool-free recovery call; never a blank bubble.
+  - Eval CLI: web search off by default (`--web` to turn it on).
+  - 24/24 graded cases pass (was 65% accuracy). 5 cases still to grade after the daily quota resets.
 - [ ] Plan 11: PNG/JPEG uploads with OCR. [.agent/plans/11.image-uploads-ocr.md](.agent/plans/11.image-uploads-ocr.md), written, not built.
 - [ ] Apply `supabase/migrations/0010_restore_rls.sql` in Supabase (see Module 6 note).
-- [ ] Module 7: run the 26-sample eval with web off (~150–200 model calls) and compare with the last run.
 - [ ] Move the chat model from Gemini to a local model: Ollama with Mistral (added 2026-12-22, not planned yet).
   - Ollama serves an OpenAI-compatible API, so it should be a `.env` change: `LLM_BASE_URL=http://localhost:11434/v1`,
     `LLM_MODEL=mistral`, any non-empty `LLM_API_KEY`, and clear or replace `SUBAGENT_MODEL`

@@ -5,6 +5,7 @@ The model may call the `search_documents` tool; we run it and feed results back 
 """
 import asyncio
 import json
+import logging
 import os
 import re as _re
 from collections.abc import AsyncIterator, Callable
@@ -14,7 +15,9 @@ from openai import AsyncOpenAI
 
 from app.config import Settings
 
-MAX_TOOL_ROUNDS = 3
+log = logging.getLogger(__name__)
+
+MAX_TOOL_ROUNDS = 3       # tool rounds; a final tool-free call may follow (plan 14)
 LLM_TIMEOUT_S = 60.0  # per model request attempt
 
 _BASE_SYSTEM_PROMPT = (
@@ -338,10 +341,38 @@ def _reduce_completion(chunks: list) -> dict:
     return out
 
 
-_DATA_INTENT = _re.compile(
-    r"\b(how many|count|number of|list (all|my)|show (all|my)|total|recent(ly)?|last(est)?|oldest|upload(ed)?)\b",
-    _re.IGNORECASE,
+def _finish_reason(chunk) -> str:
+    """The finish reason of a streamed chunk ("" when none). Gemini reports a broken tool call as
+    MALFORMED_FUNCTION_CALL (sometimes prefixed "function_call_filter:")."""
+    choices = getattr(chunk, "choices", None) or []
+    return str(getattr(choices[0], "finish_reason", None) or "") if choices else ""
+
+
+FINAL_INSTRUCTION = (
+    "Answer the question using only the tool results above. If they contain nothing relevant, say "
+    "that the user's documents do not contain this information. Cite the document name (or the URL "
+    "for web results)."
 )
+EMPTY_ANSWER_ERROR = "The model returned an empty answer. Please try again."
+NOT_FOUND_REPLY = "I couldn't find this in your documents."
+
+
+def _flatten_for_final(messages: list[dict], base_len: int) -> list[dict]:
+    """Plan 14: messages for a final, tool-free call. Keeps the system prompt and the history up to
+    the current question (``messages[:base_len]``), and folds every tool result gathered since into
+    one plain user message. No ``tool_calls`` and no ``role: tool`` messages remain, so a model
+    can't answer with a malformed tool call (Gemini's blank MALFORMED_FUNCTION_CALL replies)."""
+    head = [dict(m) for m in messages[:base_len - 1]]
+    question = messages[base_len - 1].get("content") or ""
+    names: dict[str, str] = {}
+    results: list[str] = []
+    for m in messages[base_len:]:
+        for tc in m.get("tool_calls") or []:
+            names[tc.get("id", "")] = tc.get("function", {}).get("name", "tool")
+        if m.get("role") == "tool":
+            results.append(f"[{names.get(m.get('tool_call_id', ''), 'tool')}]\n{m.get('content') or ''}")
+    body = "\n\n".join(results) if results else "(no tool results were gathered)"
+    return head + [{"role": "user", "content": f"Question: {question}\n\nTool results:\n{body}\n\n{FINAL_INSTRUCTION}"}]
 
 
 @traceable(run_type="llm", name="chat_completion", reduce_fn=_reduce_completion)
@@ -428,49 +459,29 @@ async def stream_chat(
     searched_file: str | None = only_filename  # a filename filter was used (by the user or the model)
     web_used = False
     answer_text = ""          # everything the model wrote this turn (for the not-found check)
+    base_len = len(messages)  # system + history + this question; tool rounds append after it
+    lsx = {"metadata": {"ls_provider": "openai-compatible", "ls_model_name": settings.llm_model}}
+    # Plan 14: the old keyword shortcut (_DATA_INTENT -> SELECT * FROM documents, no tools) is gone.
+    # It caught document questions like "how many days of PTO" and Gemini answered them blank.
+    # Library questions go through the query_data tool like any other tool call.
 
-    # For data-intent questions, run SQL directly and pass the result as context in
-    # the user message so Gemini can answer without touching search_documents.
-    if sql_query is not None and not allow_web and not only_filename and _DATA_INTENT.search(text):
-        _sql = "SELECT * FROM documents ORDER BY id DESC"
-        _result = sql_query(_sql)
-        if on_tool_result:
-            on_tool_result("query_data_shortcut", red(_result))
-        yield {"event": "tool_call", "data": {"tool": "query_data", "name": "query_data",
-                                               "shortcut": True, "status": "searching"}}
-        yield {"event": "tool_call", "data": {"tool": "query_data", "name": "query_data",
-                                               "shortcut": True, "status": "completed"}}
-        messages[-1]["content"] = (
-            f"[Document library data from SQL query]\n{red(_result)}\n\n"
-            f"Using only the data above, answer this question: {text}"
-        )
-        async for chunk in _complete(client, settings.llm_model, messages, None,
-                                     langsmith_extra={"metadata": {"ls_provider": "openai-compatible",
-                                                                   "ls_model_name": settings.llm_model}}):
-            piece = emit(delta_text(chunk))
-            if piece:
-                yield {"event": "delta", "data": {"text": piece}}
-        tail = flush()
-        if tail:
-            yield {"event": "delta", "data": {"text": tail}}
-        yield {"event": "done", "data": {"sources": [LIBRARY_SOURCE]}}
-        return
-
-    for round_no in range(MAX_TOOL_ROUNDS + 1):
-        use_tools = search is not None and round_no < MAX_TOOL_ROUNDS
+    needs_final = False       # a blank round, or the tool rounds ran out: one flattened, tool-free call
+    for round_no in range(MAX_TOOL_ROUNDS):
+        use_tools = search is not None
         # First round: a real question must go through a tool (documents, library or web), so the
         # model can't answer from its own knowledge (e.g. "capital of Australia" -> "Canberra").
         # Greetings and thanks stay free-form.
         force = use_tools and round_no == 0 and bool(tools) and not is_small_talk(text)
         calls: dict[int, dict] = {}
         content = ""
+        finish = ""
         async for chunk in _complete(
             client,
             settings.llm_model,
             messages,
             tools if use_tools else None,
             tool_choice="required" if force else None,
-            langsmith_extra={"metadata": {"ls_provider": "openai-compatible", "ls_model_name": settings.llm_model}},
+            langsmith_extra=lsx,
         ):
             piece = delta_text(chunk)
             if piece:
@@ -480,10 +491,14 @@ async def stream_chat(
                 if safe:
                     yield {"event": "delta", "data": {"text": safe}}
             _accumulate_tool_calls(chunk, calls)
+            finish = _finish_reason(chunk) or finish
         tail = flush()
         if tail:
             yield {"event": "delta", "data": {"text": tail}}
         if not calls:
+            if not content.strip():
+                log.warning("Blank model reply in round %d (finish_reason=%s); recovering", round_no, finish or "-")
+                needs_final = True
             break
 
         tool_calls = []
@@ -641,6 +656,23 @@ async def stream_chat(
             messages.append({"role": "tool", "tool_call_id": tc["id"], "content": red(out)})
             if on_tool_result:
                 on_tool_result(name, red(out))
+    else:
+        needs_final = True    # every round asked for tools: answer from what they returned
+
+    if needs_final:
+        # Plan 14: one call without tools and without tool messages in the history. Sending tool
+        # history with tools=None is what made Gemini return blank MALFORMED_FUNCTION_CALL replies.
+        async for chunk in _complete(client, settings.llm_model, _flatten_for_final(messages, base_len),
+                                     None, langsmith_extra=lsx):
+            piece = delta_text(chunk)
+            if piece:
+                answer_text += piece
+                safe = emit(piece)
+                if safe:
+                    yield {"event": "delta", "data": {"text": safe}}
+        tail = flush()
+        if tail:
+            yield {"event": "delta", "data": {"text": tail}}
 
     done: dict = {"sources": list(dict.fromkeys(s if s.startswith("http") else red(s) for s in sources))}
     step = next_step(doc_searches, doc_results, searched_file, web_used, web_mode, answer_text)
@@ -659,6 +691,15 @@ async def stream_chat(
         if step.get("filename"):
             step["filename"] = red(step["filename"])
         done["next"] = step
+    elif not answer_text.strip():
+        # Plan 14: never leave a blank bubble. Searches that found nothing → a truthful "not found";
+        # otherwise the model failed to answer from what it had → a visible error.
+        if doc_searches and not doc_results:
+            piece = emit(NOT_FOUND_REPLY) + flush()
+            yield {"event": "delta", "data": {"text": piece}}
+        else:
+            log.warning("Blank answer after recovery (doc_searches=%d, doc_results=%d)", doc_searches, doc_results)
+            yield {"event": "error", "data": {"message": EMPTY_ANSWER_ERROR}}
     yield {"event": "done", "data": done}
 
 

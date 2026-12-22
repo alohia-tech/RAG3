@@ -1,4 +1,4 @@
-"""CLI: python -m evals.run_eval [--cases FILE] [--category X] [--ids a,b] [--no-judge] [--no-web] [--sleep 4] [--limit N]
+"""CLI: python -m evals.run_eval [--cases FILE] [--category X] [--ids a,b] [--no-judge] [--web] [--sleep 4] [--limit N]
 
 --cases takes the built-in cases.jsonl (default) or your own CSV; see cases_template.csv.
 
@@ -61,6 +61,19 @@ def get_token(settings) -> str:
         session = sb.auth.sign_in_with_password({"email": settings.eval_email, "password": settings.eval_password})
         return session.session.access_token
     raise SystemExit("No credentials: set EVAL_ACCESS_TOKEN, or EVAL_EMAIL and EVAL_PASSWORD in backend/.env")
+
+
+def token_expires_soon(token: str, margin_s: int = 120, now: float | None = None) -> bool:
+    """True when the JWT's `exp` is within `margin_s` seconds (plan 14: long runs hit "JWT expired").
+    Reads the payload without verifying it; a token we can't read counts as not expiring."""
+    import base64
+    import time
+    try:
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return float(claims["exp"]) - (time.time() if now is None else now) < margin_s
+    except (IndexError, KeyError, TypeError, ValueError):
+        return False
 
 
 def verify_user(token: str, settings) -> str:
@@ -135,7 +148,10 @@ async def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ids", help="comma-separated case ids")
     p.add_argument("--limit", type=int)
     p.add_argument("--no-judge", action="store_true", help="rule checks only (no extra LLM calls)")
-    p.add_argument("--no-web", action="store_true", help="disable the web_search tool")
+    # Web search is off by default (plan 14): with it on, Module 7 treats the turn as "the user agreed
+    # to the web" and offers only web_search, so document questions get answered from the internet.
+    p.add_argument("--web", action="store_true", help="answer with the web_search tool only (Module 7 web step)")
+    p.add_argument("--no-web", action="store_true", help=argparse.SUPPRESS)  # old flag; web is off by default
     p.add_argument("--sleep", type=float, default=4.0, help="seconds between cases (rate limits)")
     args = p.parse_args(argv)
 
@@ -161,11 +177,17 @@ async def main(argv: list[str] | None = None) -> int:
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     judge_model = None if args.no_judge else (settings.eval_judge_model or settings.llm_model)
     ctx = EvalContext(client=svc.make_client(settings), settings=settings, user_id=user_id, db=db,
-                      tools=build_turn_tools(db, settings, user_id, web=not args.no_web),
+                      tools=build_turn_tools(db, settings, user_id, web=args.web),
                       run_id=run_id, judge_model=judge_model)
 
     results: list[CaseResult] = []
+    can_sign_in = bool(settings.eval_email and settings.eval_password) and not os.getenv("EVAL_ACCESS_TOKEN", "").strip()
     for i, case in enumerate(cases, 1):
+        if can_sign_in and token_expires_soon(token):
+            token = get_token(settings)          # sign in again; rebuild everything that holds the token
+            ctx.db = user_client(settings, token)
+            ctx.tools = build_turn_tools(ctx.db, settings, user_id, web=args.web)
+            print("(refreshed the login token)", flush=True)
         r = await run_case(case, ctx, langsmith_extra={
             "metadata": {"eval_run": run_id, "case_id": case.id, "category": case.category},
             "tags": ["eval"]})

@@ -148,7 +148,8 @@ def test_two_parallel_searches_in_one_round(monkeypatch):
 
 def test_blank_answer_after_search_still_says_not_found(monkeypatch):
     # Live case (gemini-3.1-flash-lite): three rounds of searching one document, then no text at all.
-    rounds = [[_chunk(tool_call=_call("search_documents", {"query": "dental"}))], [_chunk("")]]
+    # Plan 14 adds one tool-free recovery call after the blank round; here it is blank too.
+    rounds = [[_chunk(tool_call=_call("search_documents", {"query": "dental"}))], [_chunk("")], [_chunk("")]]
     hit = [{"filename": "handbook.pdf", "similarity": 0.5, "content": "Expenses policy"}]
     events, _, _ = run(monkeypatch, rounds, results=hit, only_filename="handbook.pdf")
     assert _done(events)["next"] == {"step": "offer_web", "filename": "handbook.pdf"}
