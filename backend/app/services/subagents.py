@@ -67,11 +67,16 @@ async def parallel_search(
     settings: Settings,
     sub_queries: list[str],
     filters: Optional[SearchFilters] = None,
+    rerank_query: Optional[str] = None,
 ) -> list[dict]:
     """Batch-embed all sub-queries in one API call, then run N Supabase lookups in parallel.
 
     This avoids hitting the embedding API rate limit while still fanning out the
     (I/O-bound) database queries for true parallelism.
+
+    With the reranker on, each sub-query fetches `retrieval_candidates` rows, the lists are
+    merged, and the merged pool is reranked ONCE against `rerank_query` (the model's original
+    search query; first sub-query when omitted): one Cohere call per search, not one per sub-query.
     """
     if not sub_queries:
         return []
@@ -79,62 +84,62 @@ async def parallel_search(
     # Batch all embeddings in a single API call — no rate-limit risk
     vectors = await asyncio.to_thread(embed_texts, settings, sub_queries)
 
-    async def _rpc_one(query: str, vector: list[float]) -> list[dict]:
-        params: dict = {
-            "query_embedding": vector,
-            "query_text": query,
-            "match_count": settings.retrieval_top_k * 2,
-        }
-        if filters:
-            if filters.document_type:
-                params["filter_document_type"] = filters.document_type
-            if filters.topics:
-                params["filter_topics"] = filters.topics
-            if filters.date_from:
-                params["filter_date_from"] = filters.date_from
-            if filters.date_to:
-                params["filter_date_to"] = filters.date_to
-            if filters.filename:
-                params["filter_filename"] = filters.filename
-        try:
-            res = await asyncio.to_thread(
-                lambda: db.rpc("hybrid_search_chunks", params).execute()
-            )
-            chunks = res.data or []
-            if settings.reranker_enabled and chunks:
-                chunks = await asyncio.to_thread(retrieval._rerank, chunks, query, settings)
-            else:
-                chunks = chunks[: settings.retrieval_top_k]
-            return chunks
-        except Exception as exc:
-            log.warning("Sub-agent RPC failed for %r: %s", query, exc)
-            return []
+    async def _search_one(query: str, vector: list[float]) -> list[dict]:
+        # One retry: Supabase sometimes drops a pooled connection ("Server disconnected",
+        # ConnectionTerminated). Without it a dropped connection looks like "nothing found".
+        for attempt in (1, 2):
+            try:
+                return await asyncio.to_thread(
+                    retrieval.search_with_vector, db, settings, query, vector, filters,
+                    rerank=False, limit=pool,
+                )
+            except Exception as exc:
+                if attempt == 2:
+                    log.warning("Sub-agent search failed for %r: %s", query, exc)
+                    return []
+                await asyncio.sleep(0.5)
+        return []
 
+    rerank = settings.reranker_enabled
+    pool = settings.retrieval_candidates if rerank else settings.retrieval_top_k
     all_results_nested = await asyncio.gather(
-        *[_rpc_one(sq, vec) for sq, vec in zip(sub_queries, vectors)]
+        *[_search_one(sq, vec) for sq, vec in zip(sub_queries, vectors)]
     )
+    merged = merge_results(all_results_nested, pool)
+    if rerank and merged:
+        return await asyncio.to_thread(
+            retrieval._rerank, merged, rerank_query or sub_queries[0], settings
+        )
+    return merged[: settings.retrieval_top_k]
 
-    # Merge and deduplicate: keep the highest-scoring occurrence of each chunk id.
-    # Chunks without an id are included without deduplication (e.g. in tests).
-    seen: dict[str, dict] = {}
+
+def merge_results(result_lists: list[list[dict]], top_k: int, k: int = 60) -> list[dict]:
+    """Reciprocal-rank merge of the sub-query result lists (Module 6).
+
+    Each list is already in best-first order (RRF or reranker), so a chunk scores
+    sum(1 / (k + rank)) over the lists it appears in. Scores from different lists
+    (similarity, rrf_score, rerank_score) are not comparable, so only positions are used.
+    Ties break on the best rerank_score, then the best rrf_score. Chunks without an id
+    cannot be deduplicated and are appended after the ranked ones.
+    """
+    score: dict[str, float] = {}
+    best: dict[str, dict] = {}
     no_id_chunks: list[dict] = []
-    for results in all_results_nested:
-        for chunk in results:
+    for results in result_lists:
+        for rank, chunk in enumerate(results, start=1):
             cid = chunk.get("id")
             if cid is None:
                 no_id_chunks.append(chunk)
                 continue
-            if cid not in seen:
-                seen[cid] = chunk
-            else:
-                existing_score = seen[cid].get("rerank_score") or seen[cid].get("similarity") or 0
-                new_score = chunk.get("rerank_score") or chunk.get("similarity") or 0
-                if new_score > existing_score:
-                    seen[cid] = chunk
+            score[cid] = score.get(cid, 0.0) + 1.0 / (k + rank)
+            prev = best.get(cid)
+            if prev is None or _quality(chunk) > _quality(prev):
+                best[cid] = chunk
 
-    merged = list(seen.values()) + no_id_chunks
-    merged.sort(
-        key=lambda c: c.get("rerank_score") or c.get("similarity") or 0,
-        reverse=True,
-    )
-    return merged[: settings.retrieval_top_k]
+    ranked = sorted(best, key=lambda cid: (score[cid], _quality(best[cid])), reverse=True)
+    merged = [best[cid] for cid in ranked] + no_id_chunks
+    return merged[:top_k]
+
+
+def _quality(chunk: dict) -> tuple[float, float]:
+    return (chunk.get("rerank_score") or 0.0, chunk.get("rrf_score") or 0.0)

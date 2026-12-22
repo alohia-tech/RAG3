@@ -9,6 +9,7 @@ export default function TopNav() {
       <span className="mr-2 font-semibold">Agentic RAG</span>
       <NavLink to="/" end className={link}>Chat</NavLink>
       <NavLink to="/documents" className={link}>Documents</NavLink>
+      <NavLink to="/evals" className={link}>Evals</NavLink>
     </header>
   )
 }

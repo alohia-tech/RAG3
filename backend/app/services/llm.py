@@ -199,7 +199,13 @@ def _accumulate_tool_calls(chunk, calls: dict[int, dict]) -> None:
 
 def format_results(results: list[dict]) -> str:
     if not results:
-        return "No relevant passages found in the user's documents."
+        # Module 6: the reranker floor makes this common for off-topic questions. Say what to do
+        # next, or the model keeps re-searching / tries query_data and runs out of tool rounds.
+        return (
+            "No passage in the user's documents is relevant to this search. "
+            "Unless a clearly different search could help, answer now: tell the user their "
+            "documents do not contain this information. Do not use query_data for document content."
+        )
     return json.dumps(
         [
             {"document": r["filename"], "similarity": round(r["similarity"], 3), "passage": r["content"]}
@@ -395,6 +401,7 @@ async def stream_chat(
                         results = await subagents.parallel_search(
                             db, settings, sub_queries,
                             filters if active_filters else None,
+                            rerank_query=query,
                         )
                     else:
                         # Fallback for tests / callers that don't pass db

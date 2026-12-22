@@ -1,9 +1,11 @@
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import CurrentUser, get_current_user
 from app.config import get_settings
-from app.routers import auth, chat, documents, threads
+from app.routers import auth, chat, documents, evals, threads
 
 app = FastAPI(title="Agentic RAG")
 
@@ -28,10 +30,21 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(APIError)
+async def postgrest_error(request: Request, exc: APIError) -> JSONResponse:
+    """Database errors as JSON (keeps CORS headers, so the browser sees the message, not 'Failed to fetch')."""
+    if exc.code in ("PGRST205", "42P01"):  # table missing: a migration hasn't been run
+        table = "eval tables" if "eval_" in str(exc.message) else "a table"
+        hint = " Run supabase/migrations/0008_evals.sql in the Supabase SQL editor." if "eval_" in str(exc.message) else ""
+        return JSONResponse({"detail": f"Database is missing {table}.{hint}"}, status_code=503)
+    return JSONResponse({"detail": f"Database error: {exc.message}"}, status_code=500)
+
+
 app.include_router(auth.router)
 app.include_router(threads.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
+app.include_router(evals.router)
 
 
 @app.get("/health")

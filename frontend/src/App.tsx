@@ -4,6 +4,7 @@ import { useAuth } from '@/lib/auth'
 import Login from '@/pages/Login'
 import Chat from '@/pages/Chat'
 import { DocumentsPage } from '@/pages/Documents'
+import EvalsPage from '@/pages/Evals'
 
 function Protected({ children }: { children: ReactNode }) {
   const { token, loading } = useAuth()
@@ -18,6 +19,7 @@ export default function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<Protected><Chat /></Protected>} />
       <Route path="/documents" element={<Protected><DocumentsPage /></Protected>} />
+      <Route path="/evals" element={<Protected><EvalsPage /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   )

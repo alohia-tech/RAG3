@@ -138,7 +138,7 @@ def _run_chat(monkeypatch, redact_names):
     async def fake_decompose(client, model, query, n=3):
         return [query]
 
-    async def fake_parallel(db, settings, queries, filters):
+    async def fake_parallel(db, settings, queries, filters, **kw):
         return [{"filename": "Marla_Voss_invoice.pdf", "similarity": 0.9,
                  "content": "Customer: Marla Voss, marla.voss@example.com, +44 20 7946 0958"}]
 

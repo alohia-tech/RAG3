@@ -1,0 +1,5 @@
+question,expected_answer,keywords,not_in_docs,source
+How many days of paid sick leave do Brightwater employees get?,10 days per year; a doctor's note is needed after 3 consecutive days,10 days|ten days; 3 consecutive|three consecutive,no,brightwater_employee_handbook.pdf
+What does the Brightwater handbook say about remote work?,Up to 3 days a week remotely; fully remote needs VP approval; USD 750 home office stipend,3 days|three days; 750,no,brightwater_employee_handbook.pdf
+Who is at the Mad Tea-Party in my Alice in Wonderland document?,"The Hatter, the March Hare and the Dormouse (with Alice)",,no,alice_in_wonderland_carroll.pdf
+What is Brightwater's company car policy?,Not in my documents,,yes,

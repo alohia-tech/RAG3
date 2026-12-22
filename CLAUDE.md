@@ -56,6 +56,10 @@ uvicorn app.main:app --reload
 pytest                         # Run all tests
 pytest -k test_name           # Run single test
 pytest -v                     # Verbose output
+
+# Answer-quality eval (plan 12): needs EVAL_EMAIL/EVAL_PASSWORD in .env or EVAL_ACCESS_TOKEN
+python -m evals.run_eval                  # all 26 cases, rules + AI judge
+python -m evals.run_eval --no-judge --limit 5
 ```
 
 ### Frontend
@@ -87,7 +91,8 @@ backend/
 │   ├── routers/
 │   │   ├── auth.py          # Auth endpoints
 │   │   ├── chat.py          # Chat/threads endpoints
-│   │   └── documents.py     # Ingestion/retrieval endpoints
+│   │   ├── documents.py     # Ingestion/retrieval endpoints
+│   │   └── evals.py         # Eval page API (sets, runs, one question per request)
 │   └── services/
 │       ├── llm.py           # LLM calls, tool definitions, streaming
 │       ├── retrieval.py     # Vector search, hybrid search, reranking
@@ -96,6 +101,7 @@ backend/
 │       ├── record_manager.py # Deduplication, content hashing
 │       ├── subagents.py     # Query decomposition, parallel search
 │       └── supabase_client.py # DB client init
+├── evals/                   # Answer-quality eval: cases, rule checks, judge, runner (plan 12/13)
 ├── tests/                   # Unit tests (no DB calls; use fixtures)
 ├── requirements.txt
 └── .env
@@ -126,7 +132,11 @@ supabase/
 │   ├── 0002_documents_chunks_embeddings.sql
 │   ├── 0003_record_manager.sql
 │   ├── 0005_document_metadata.sql
-│   └── 0006_hybrid_search.sql
+│   ├── 0006_hybrid_search.sql
+│   ├── 0007_text_to_sql.sql
+│   ├── 0008_evals.sql
+│   ├── 0009_hybrid_search_v2.sql
+│   └── 0010_restore_rls.sql
 └── schema.sql
 
 .agent/

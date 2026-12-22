@@ -12,3 +12,7 @@ nul
 *.tsbuildinfo
 cleanup_output.txt
 backend/user_id_migration_backup*.json
+# Eval reports can quote document text
+backend/evals/reports/
+# Your own eval questions (may mention personal documents)
+backend/evals/my_cases/

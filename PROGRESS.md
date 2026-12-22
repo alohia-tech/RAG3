@@ -55,12 +55,37 @@ This project is fully built and tested. All modules are implemented and verified
 - Unit tests: `backend/tests/test_redaction.py`
 - **Status:** Live verified ✓ (2026-12-21)
 
-### ✅ Module 6: Hybrid Search + Reranking [COMPLETE]
-- BM25 keyword search (tsvector + GIN)
-- pgvector semantic search
-- Reciprocal Rank Fusion (RRF)
-- Optional Cohere reranking
-- **Status:** Live verified ✓
+### ✅ Evals: accuracy & truthfulness [BUILT, baseline recorded] — plan 12
+- `backend/evals/`: 26 cases (13 answerable, 13 hallucination traps) on the fictional handbook + Alice
+- Rule checks (facts, abstention, source) + Gemini judge (faithful to tool context?) with Pydantic verdicts
+- `python -m evals.run_eval` → accuracy, hallucination rate, abstention recall, citation rate; reports in `backend/evals/reports/` (gitignored)
+- Unit tests: `backend/tests/test_evals.py`
+- **Baseline (2026-12-22):** accuracy 65% (11/17), 0 invented answers, abstention recall 71%; all 8 failures are empty answers (SQL shortcut + tool-round limit → Gemini MALFORMED_FUNCTION_CALL). Fixes → plan 14
+
+
+### ✅ Eval page [COMPLETE & VERIFIED] — plan 13
+- `/evals` page: type questions or upload a CSV, load the 26 samples, save named sets, run with live pass/fail
+- Browser drives one question per request (fresh token each time; Stop/Resume; closing the tab pauses)
+- Summary cards, per-question answer vs expected, judge reason, invented claims; past runs; CSV export
+- API `backend/app/routers/evals.py`, helpers `backend/evals/store.py`, migration `supabase/migrations/0008_evals.sql`
+- Unit tests: `backend/tests/test_eval_store.py` (fake Supabase)
+- **Status:** built and unit-tested; 0008 migration run in Supabase; verified live in the browser (2026-12-22): sets, CSV
+  upload with row errors, live run, Stop/Resume after a reload, export, delete. A rule-check fix for false "refusal"
+  matches in long answers is included.
+
+### ✅ Module 6: Hybrid Search + Reranking [COMPLETE] — rebuilt 2026-12-22
+- `hybrid_search_chunks` v2 (migration 0009): keyword arm ORs the query words (was AND, so
+  natural questions rarely matched) and uses the GIN index; vector arm + RRF (k = 60);
+  similarity floor enforced; per-arm switches for measurement
+- One shared search path (`retrieval.search_with_vector`) for chat and sub-agents; sub-agent
+  results merged by rank, then reranked once per search (Cohere `rerank-v3.5`, floor 0.3)
+- `python -m evals.retrieval_check`: answer hit@5 100% in every mode; MRR vector 0.92,
+  hybrid 0.86, hybrid + rerank 1.00. Rare exact terms are found only via the keyword arm
+- Unit tests: `backend/tests/test_retrieval.py`
+- **Status:** Live verified ✓ (2026-12-22). Cohere trial key (10 calls/min) can fall back to
+  unreranked results under load
+- ⚠️ Found during validation: RLS is off on documents/chunks/threads/messages (pre-existing);
+  fix ready in `supabase/migrations/0010_restore_rls.sql`, not yet applied
 
 ### ✅ Module 8: Parallel Sub-Agents [COMPLETE]
 - Query decomposition into N sub-queries
@@ -69,6 +94,20 @@ This project is fully built and tested. All modules are implemented and verified
 - Result deduplication & merging
 - SSE events for each sub-query
 - **Status:** Live verified ✓
+
+---
+
+## 📋 To Do
+
+- [ ] **Plan 14: fix empty and ungrounded chat answers.** [.agent/plans/14.fix-empty-and-ungrounded-answers.md](.agent/plans/14.fix-empty-and-ungrounded-answers.md)
+  - Written 2026-12-22; build later.
+  - Removes the keyword→SQL shortcut, recovers from Gemini's `MALFORMED_FUNCTION_CALL` blank replies, never sends
+    a blank answer ("I couldn't find this in your documents."), and makes the model search before answering
+    document questions.
+  - Target on the 26 sample questions: accuracy ≥ 90%, abstention recall ≥ 85%, 0 invented answers. Today it's
+    65% accuracy and 14% abstention recall after Module 6.
+- [ ] Plan 11: PNG/JPEG uploads with OCR. [.agent/plans/11.image-uploads-ocr.md](.agent/plans/11.image-uploads-ocr.md), written, not built.
+- [ ] Apply `supabase/migrations/0010_restore_rls.sql` in Supabase (see Module 6 note).
 
 ---
 

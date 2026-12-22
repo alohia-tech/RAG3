@@ -27,7 +27,11 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-001"
     embedding_dim: int = 768
     retrieval_top_k: int = 5
-    retrieval_min_similarity: float = 0.5
+    # Module 6: pool fetched from hybrid search when the reranker reorders it
+    retrieval_candidates: int = 20
+    # Module 6: vector-arm similarity floor (keyword hits are kept regardless).
+    # Calibrated with `python -m evals.retrieval_check`; 0.0 = off.
+    retrieval_min_similarity: float = 0.0
 
     # Module 5: Docling (PyTorch layout/OCR models) for PDF/DOCX/HTML. Off by default:
     # it can use several GB of RAM per document. Falls back to lightweight parsers on failure.
@@ -41,6 +45,9 @@ class Settings(BaseSettings):
     reranker_api_key: str = ""
     reranker_model: str = "rerank-v3.5"
     reranker_top_n: int = 5
+    # Drop reranked hits below this. 0.3 calibrated for rerank-v3.5 on 2026-12-22
+    # (lowest answer chunk 0.40; empties 3 of 7 off-topic questions). 0.0 = keep all.
+    reranker_min_score: float = 0.3
 
     tavily_api_key: str = ""
 
@@ -53,6 +60,11 @@ class Settings(BaseSettings):
     # Module 8: parallel sub-agent fan-out for search_documents
     subagent_count: int = 3   # number of sub-queries to generate and run in parallel
     subagent_model: str = ""  # LLM model for decomposition; defaults to llm_model when empty
+
+    # Plan 12: eval CLI (python -m evals.run_eval). Credentials are only read by the eval script.
+    eval_judge_model: str = ""  # defaults to llm_model
+    eval_email: str = ""
+    eval_password: str = ""
 
 
 @lru_cache

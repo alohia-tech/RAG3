@@ -38,7 +38,7 @@ Technically-minded people who want to build production RAG systems using AI codi
 ### Out of Scope
 - ❌ Knowledge graphs / GraphRAG
 - ❌ Code execution / sandboxing
-- ❌ Image/audio/video processing
+- ❌ Image/audio/video processing (exception: OCR of scanned PDF pages is in scope; image file uploads are not)
 - ❌ Fine-tuning
 - ❌ Multi-tenant admin features
 - ❌ Billing/payments
