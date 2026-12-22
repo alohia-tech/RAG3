@@ -71,7 +71,7 @@ export default function EvalsPage() {
   const [sets, setSets] = useState<EvalSet[]>([])
   const [filenames, setFilenames] = useState<string[]>([])
   const [judge, setJudge] = useState(true)
-  const [web, setWeb] = useState(true)
+  const [web, setWeb] = useState(false) // Module 7: off, so "not in docs" questions test the not-found step
   const [runs, setRuns] = useState<EvalRunListItem[]>([])
   const [run, setRun] = useState<EvalRun | null>(null)
   const [results, setResults] = useState<Record<number, EvalResultRow>>({})

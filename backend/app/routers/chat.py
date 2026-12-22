@@ -13,6 +13,7 @@ from app.deps import get_db
 from app.schemas import ChatRequest
 from app.services import llm as svc
 from app.services.chat_context import build_turn_tools
+from app.services.llm_errors import friendly_error
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -58,6 +59,13 @@ async def chat(
             raise HTTPException(404, "Thread not found")
         thread = rows[0]
     thread_id = thread["id"]
+
+    # Module 7: "search this document" must name one of the user's own documents
+    if body.only_filename:
+        own = (db.table("documents").select("id").eq("user_id", user.id)
+               .eq("filename", body.only_filename).limit(1).execute().data)
+        if not own:
+            raise HTTPException(400, "Unknown document")
 
     async def events():
         try:
@@ -109,6 +117,9 @@ async def chat(
                 sql_query=tools.sql_query,
                 web_search=tools.web_search,
                 redact_names=redact_names,
+                only_filename=body.only_filename,
+                # the Web button, or a typed "yes" to the web offer in the previous answer
+                allow_web=body.allow_web or svc.web_consent(history, body.message),
             ):
                 if ev["event"] == "delta":
                     parts.append(ev["data"]["text"])
@@ -130,7 +141,7 @@ async def chat(
                 if failed:
                     return
         except Exception as exc:  # surface failures to the client instead of a dropped stream
-            yield sse("error", {"message": f"{type(exc).__name__}: {exc}"})
+            yield sse("error", {"message": friendly_error(exc, settings.llm_model)})
 
     return StreamingResponse(
         events(),

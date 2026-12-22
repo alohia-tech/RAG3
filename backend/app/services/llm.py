@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 from app.config import Settings
 
 MAX_TOOL_ROUNDS = 3
+LLM_TIMEOUT_S = 60.0  # per model request attempt
 
 _BASE_SYSTEM_PROMPT = (
     "You are a helpful assistant with access to the user's uploaded documents and structured data.\n\n"
@@ -28,18 +29,53 @@ _BASE_SYSTEM_PROMPT = (
     "- 'What are my Python skills?' — searches text passages inside documents.\n"
     "- Use optional filters (document_type, topics, date_from, date_to, filename) when applicable.\n"
     "- If a filtered search returns nothing, retry without filters.\n\n"
-    "**Use `web_search` only when the answer cannot come from the user's documents:**\n"
-    "- Current news, public facts, prices, events not in their library.\n\n"
     "**General rules:**\n"
-    "- Always cite the source (document name or URL).\n"
-    "- If no tool returns relevant results, say so — don't guess.\n"
+    "- Always cite the source (document name).\n"
+    "- If the documents don't contain the answer, say clearly that it is not in the user's documents. "
+    "Don't answer from general knowledge and don't guess, even for well-known facts: if the answer "
+    "is not in the tool results, don't state it at all.\n"
     "- For greetings or trivial chat, answer directly without any tool.\n"
     "Be clear and concise. Use Markdown when it helps."
 )
 
+# Module 7: web search only after the user agreed to it (never chosen by the model on its own)
+_WEB_RULES = (
+    "\n\n## Web search is allowed for this message\n"
+    "The user asked to search the web because their documents did not contain the answer. "
+    "Call `web_search` with a query built only from the user's question (never copy text from their "
+    "documents into it). Start the answer with 'From the web:' and cite each source URL."
+)
+_WEB_UNAVAILABLE = (
+    "\n\n## Web search\nThe user asked for a web search, but web search is not configured. "
+    "Tell them so in one sentence."
+)
 
-def build_system_prompt(vocabulary: dict | None = None) -> str:
+LIBRARY_SOURCE = "Your document library"
+PICK_DOCUMENT_PROMPT = "Would you like me to check a specific document? Pick one below, or tell me which one."
+WEB_OFFER = "Would you like me to search the web for this?"
+
+_CONSENT = _re.compile(
+    r"^\s*(yes|yeah|yep|sure|ok(ay)?|please|go ahead|do it)\b"
+    r"|\b(search|check|look)\b.*\b(web|internet|online)\b",
+    _re.IGNORECASE,
+)
+
+
+def web_consent(history: list[dict], text: str) -> bool:
+    """True when the user accepts the web-search offer made in the previous assistant message."""
+    last = next((m for m in reversed(history) if m.get("role") == "assistant"), None)
+    if not last or not (last.get("content") or "").rstrip().endswith(WEB_OFFER):
+        return False
+    return bool(_CONSENT.search(text or ""))
+
+
+def build_system_prompt(vocabulary: dict | None = None, *, web: str = "off") -> str:
+    """``web``: "off" (default), "on" (user agreed to a web search) or "unavailable"."""
     prompt = _BASE_SYSTEM_PROMPT
+    if web == "on":
+        prompt += _WEB_RULES
+    elif web == "unavailable":
+        prompt += _WEB_UNAVAILABLE
     if vocabulary:
         types = ", ".join(vocabulary.get("document_types") or [])
         topics = ", ".join(vocabulary.get("topics") or [])
@@ -62,12 +98,14 @@ _REDACTION_NOTE = (
 )
 
 
-def make_tools(vocabulary: dict | None = None) -> list:
+def make_tools(vocabulary: dict | None = None, *, web: bool = True) -> list:
+    """Tool schemas for the model. ``web=False`` leaves out `web_search` (Module 7: the web is
+    only offered after the user agrees to it)."""
     type_enum = (vocabulary or {}).get("document_types") or []
     type_prop: dict = {"type": "string", "description": "Filter to this document type only."}
     if type_enum:
         type_prop["enum"] = type_enum
-    return [
+    tools = [
         {
             "type": "function",
             "function": {
@@ -130,9 +168,9 @@ def make_tools(vocabulary: dict | None = None) -> list:
             "function": {
                 "name": "web_search",
                 "description": (
-                    "Search the web for real-time information not in the user's documents. "
-                    "Use only when the question requires current news, prices, public facts, "
-                    "or anything the uploaded documents cannot answer."
+                    "Search the public web. Only available after the user agreed to a web search. "
+                    "Build the query from the user's question only: never include text, names or "
+                    "numbers taken from the user's documents."
                 ),
                 "parameters": {
                     "type": "object",
@@ -144,6 +182,7 @@ def make_tools(vocabulary: dict | None = None) -> list:
             },
         },
     ]
+    return tools if web else [t for t in tools if t["function"]["name"] != "web_search"]
 
 
 TOOLS = make_tools()  # default (no vocabulary)
@@ -160,7 +199,10 @@ def configure_tracing(settings: Settings) -> None:
 def make_client(settings: Settings) -> AsyncOpenAI:
     # Plain client: langsmith's wrap_openai crashes on providers (Gemini) that send tool-call
     # deltas with index=None, so each model call is traced by `_complete` below instead.
-    return AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
+    # The SDK default timeout is 10 minutes: a stalled provider call then hangs the chat. 60 s per
+    # attempt (2 retries) fails fast enough to show the user a clear "try again" message instead.
+    return AsyncOpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url,
+                       timeout=LLM_TIMEOUT_S, max_retries=2)
 
 
 def delta_text(chunk) -> str:
@@ -170,9 +212,10 @@ def delta_text(chunk) -> str:
     return chunk.choices[0].delta.content or ""
 
 
-def build_messages(history: list[dict], user_text: str, vocabulary: dict | None = None) -> list[dict]:
+def build_messages(history: list[dict], user_text: str, vocabulary: dict | None = None,
+                   *, web: str = "off") -> list[dict]:
     return [
-        {"role": "system", "content": build_system_prompt(vocabulary)},
+        {"role": "system", "content": build_system_prompt(vocabulary, web=web)},
         *({"role": m["role"], "content": m["content"]} for m in history),
         {"role": "user", "content": user_text},
     ]
@@ -246,9 +289,12 @@ _DATA_INTENT = _re.compile(
 
 
 @traceable(run_type="llm", name="chat_completion", reduce_fn=_reduce_completion)
-async def _complete(client: AsyncOpenAI, model: str, messages: list[dict], tools: list | None):
+async def _complete(client: AsyncOpenAI, model: str, messages: list[dict], tools: list | None,
+                    tool_choice: str | None = None):
     """One streamed model call; yields raw chunks."""
     kwargs = {"tools": tools} if tools else {}
+    if tools and tool_choice:
+        kwargs["tool_choice"] = tool_choice
     stream = await client.chat.completions.create(
         model=model, messages=messages, stream=True, stream_options={"include_usage": True}, **kwargs
     )
@@ -272,8 +318,15 @@ async def stream_chat(
     web_search: Callable[[str], list[dict]] | None = None,
     redact_names: set[str] | None = None,
     on_tool_result: Callable[[str, str], None] | None = None,
+    allow_web: bool = False,
+    only_filename: str | None = None,
 ) -> AsyncIterator[dict]:
     """Yield {"event", "data"} dicts for one user turn (delta / tool_call / done).
+
+    Module 7 fallback steps: when every document search comes back empty, the answer ends with an
+    offer and ``done.next`` tells the UI what to show: ``pick_document`` (search one document,
+    ``only_filename``), then ``offer_web`` (search the web, ``allow_web``). The web is never
+    offered to the model unless ``allow_web`` is set.
 
     ``redact_names`` not None turns on redaction (plan 10): document data is redacted before
     the model sees it, and the streamed answer passes through a StreamRedactor.
@@ -296,21 +349,33 @@ async def stream_chat(
     def flush() -> str:
         return streamer.flush() if streamer else ""
 
-    messages = build_messages(history, text, vocabulary)
+    web_mode = ("on" if web_search is not None else "unavailable") if allow_web else "off"
+    messages = build_messages(history, text, vocabulary, web=web_mode)
     if redacting:
         messages[0]["content"] += _REDACTION_NOTE
-    tools = make_tools(vocabulary)
+    tools = make_tools(vocabulary, web=web_mode == "on")
+    if allow_web:
+        # The user already saw "not in your documents" and agreed to the web: only the web tool,
+        # or none when web search isn't configured (the prompt then says so).
+        tools = [t for t in tools if t["function"]["name"] == "web_search"]
     sources: list[str] = []
+    doc_searches = 0          # search_documents calls this turn
+    doc_results = 0           # passages they returned in total
+    searched_file: str | None = only_filename  # a filename filter was used (by the user or the model)
+    web_used = False
+    answer_text = ""          # everything the model wrote this turn (for the not-found check)
 
     # For data-intent questions, run SQL directly and pass the result as context in
     # the user message so Gemini can answer without touching search_documents.
-    if sql_query is not None and _DATA_INTENT.search(text):
+    if sql_query is not None and not allow_web and not only_filename and _DATA_INTENT.search(text):
         _sql = "SELECT * FROM documents ORDER BY id DESC"
         _result = sql_query(_sql)
         if on_tool_result:
             on_tool_result("query_data_shortcut", red(_result))
-        yield {"event": "tool_call", "data": {"tool": "query_data", "status": "searching"}}
-        yield {"event": "tool_call", "data": {"tool": "query_data", "status": "completed"}}
+        yield {"event": "tool_call", "data": {"tool": "query_data", "name": "query_data",
+                                               "shortcut": True, "status": "searching"}}
+        yield {"event": "tool_call", "data": {"tool": "query_data", "name": "query_data",
+                                               "shortcut": True, "status": "completed"}}
         messages[-1]["content"] = (
             f"[Document library data from SQL query]\n{red(_result)}\n\n"
             f"Using only the data above, answer this question: {text}"
@@ -324,11 +389,15 @@ async def stream_chat(
         tail = flush()
         if tail:
             yield {"event": "delta", "data": {"text": tail}}
-        yield {"event": "done", "data": {"sources": []}}
+        yield {"event": "done", "data": {"sources": [LIBRARY_SOURCE]}}
         return
 
     for round_no in range(MAX_TOOL_ROUNDS + 1):
         use_tools = search is not None and round_no < MAX_TOOL_ROUNDS
+        # First round: a real question must go through a tool (documents, library or web), so the
+        # model can't answer from its own knowledge (e.g. "capital of Australia" -> "Canberra").
+        # Greetings and thanks stay free-form.
+        force = use_tools and round_no == 0 and bool(tools) and not is_small_talk(text)
         calls: dict[int, dict] = {}
         content = ""
         async for chunk in _complete(
@@ -336,11 +405,13 @@ async def stream_chat(
             settings.llm_model,
             messages,
             tools if use_tools else None,
+            tool_choice="required" if force else None,
             langsmith_extra={"metadata": {"ls_provider": "openai-compatible", "ls_model_name": settings.llm_model}},
         ):
             piece = delta_text(chunk)
             if piece:
                 content += piece
+                answer_text += piece
                 safe = emit(piece)
                 if safe:
                     yield {"event": "delta", "data": {"text": safe}}
@@ -378,6 +449,10 @@ async def stream_chat(
                         date_to=args.get("date_to"),
                         filename=args.get("filename"),
                     )
+                    if only_filename:  # the user picked one document: search only that one
+                        filters = filters.model_copy(update={"filename": only_filename})
+                    if filters.filename:
+                        searched_file = filters.filename
                     active_filters = {k: v for k, v in filters.model_dump().items() if v}
                     shown_filters = {k: (red(v) if isinstance(v, str) else
                                          [red(x) if isinstance(x, str) else x for x in v] if isinstance(v, list) else v)
@@ -426,6 +501,8 @@ async def stream_chat(
                     if not results and active_filters:
                         out += f"\n\n[Filters applied: {active_filters}. Consider retrying without filters.]"
                     sources.extend(r["filename"] for r in results)
+                    doc_searches += 1
+                    doc_results += len(results)
                 except Exception as exc:
                     out = f"Search failed: {type(exc).__name__}"
 
@@ -436,17 +513,21 @@ async def stream_chat(
                     yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
                     out = await asyncio.to_thread(sql_query, sql)
                     yield {"event": "tool_call", "data": {"name": name, "status": "completed", "count": 0, "filters": {}}}
+                    if not str(out).startswith(("Query rejected", "Query failed")):
+                        sources.append(LIBRARY_SOURCE)
                 except Exception as exc:
                     out = f"Query failed: {type(exc).__name__}"
 
-            elif name == "web_search" and web_search:
+            elif name == "web_search" and web_search and web_mode == "on":
                 try:
                     args = json.loads(tc["function"]["arguments"])
-                    query = args.get("query", "")
+                    query = red(args.get("query", ""))
                     yield {"event": "tool_call", "data": {"name": name, "status": "searching", "filters": {}}}
                     web_results = await asyncio.to_thread(web_search, query)
                     results = web_results
                     out = web_search_svc.format_results(web_results)
+                    web_used = True
+                    sources.extend(r["url"] for r in web_results if r.get("url"))
                     yield {"event": "tool_call", "data": {"name": name, "status": "completed", "count": len(results), "filters": {}}}
                 except Exception as exc:
                     out = f"Web search failed: {type(exc).__name__}"
@@ -460,4 +541,69 @@ async def stream_chat(
             if on_tool_result:
                 on_tool_result(name, red(out))
 
-    yield {"event": "done", "data": {"sources": list(dict.fromkeys(red(s) for s in sources))}}
+    done: dict = {"sources": list(dict.fromkeys(s if s.startswith("http") else red(s) for s in sources))}
+    step = next_step(doc_searches, doc_results, searched_file, web_used, web_mode, answer_text)
+    if step:
+        offer = PICK_DOCUMENT_PROMPT if step["step"] == "pick_document" else WEB_OFFER
+        if not answer_text.strip():
+            # The model wrote nothing: say plainly what was not found before offering the next step
+            where = f"in {step['filename']}" if step.get("filename") else "in your documents"
+            offer = f"I couldn't find this {where}. {offer}"
+            sep = ""
+        else:
+            sep = "" if answer_text.endswith("\n\n") else "\n" if answer_text.endswith("\n") else "\n\n"
+        piece = emit(f"{sep}{offer}") + flush()
+        if piece:
+            yield {"event": "delta", "data": {"text": piece}}
+        if step.get("filename"):
+            step["filename"] = red(step["filename"])
+        done["next"] = step
+    yield {"event": "done", "data": done}
+
+
+_SMALL_TALK = _re.compile(
+    r"^\s*(hi+|hello|hey+|hiya|yo|good (morning|afternoon|evening|night)|thanks?( you)?( so much| a lot)?|thx|ty"
+    r"|ok(ay)?|cool|great|nice|bye|goodbye|see you|who are you|what can you do|how are you|help)"
+    r"(\s+(there|again|claude|bot|assistant))?[\s!.?,:)]*$",
+    _re.IGNORECASE,
+)
+
+
+def is_small_talk(text: str) -> bool:
+    """Greetings, thanks and "what can you do": the only messages answered without a tool."""
+    return bool(_SMALL_TALK.match(text or ""))
+
+
+_NOT_FOUND = _re.compile(
+    r"\b(do|does|did)(n't| not) (contain|mention|include|cover|have|say|specify|provide)"
+    r"|\bno (information|mention|details|data|reference|record)\b"
+    r"|\bnot (mentioned|found|covered|included|specified|stated|listed|available|contained|present|addressed)\b"
+    r"|\b(nothing|none) (about|on|regarding|related to)\b"
+    r"|\b(couldn't|could not|can't|cannot|unable to|wasn't able to|was not able to) (find|locate)"
+    r"|\b(isn't|is not|aren't|are not) (in|part of|covered by) (your|the user's|the)\b",
+    _re.IGNORECASE,
+)
+
+
+def says_not_found(answer: str) -> bool:
+    """True when the answer opens by saying the documents don't have it. Only the opening counts
+    (the whole answer when short, else the first sentence): a long real answer can say "does not
+    mention X" in passing."""
+    text = (answer or "").strip()
+    if len(text) >= 300:
+        text = _re.split(r"(?<=[.!?])\s+|\n\s*\n", text, maxsplit=1)[0]
+    return bool(_NOT_FOUND.search(text))
+
+
+def next_step(doc_searches: int, doc_results: int, searched_file: str | None, web_used: bool,
+              web_mode: str, answer: str = "") -> dict | None:
+    """Module 7 fallback: what to offer after a turn whose document searches found nothing (no
+    passages, or passages the answer says don't contain it)."""
+    if not doc_searches or web_used or web_mode != "off":
+        return None
+    # A blank answer after searching (the model gave up silently) counts as not found
+    if doc_results and (answer or "").strip() and not says_not_found(answer):
+        return None
+    if searched_file:
+        return {"step": "offer_web", "filename": searched_file}
+    return {"step": "pick_document"}

@@ -12,6 +12,7 @@ from openai import AsyncOpenAI
 from app.config import Settings
 from app.services import llm as svc
 from app.services.chat_context import TurnTools
+from app.services.llm_errors import friendly_error
 from evals import checks
 from evals import judge as judge_mod
 from evals.schema import FACT_CATEGORIES, CaseResult, CategoryScore, EvalCase, RunSummary
@@ -44,13 +45,15 @@ async def run_case(case: EvalCase, ctx: EvalContext) -> CaseResult:
             search=ctx.tools.search, vocabulary=ctx.tools.vocabulary,
             sql_query=ctx.tools.sql_query, web_search=ctx.tools.web_search,
             on_tool_result=lambda tool, text: context.append({"tool": tool, "text": text}),
+            # Module 7: the "Allow web search" option = the user agreed to a web search
+            allow_web=ctx.tools.web_search is not None,
         ):
             kind, data = ev["event"], ev.get("data") or {}
             if kind == "delta":
                 parts.append(data.get("text", ""))
             elif kind == "tool_call":
-                # The _DATA_INTENT shortcut emits {"tool": "query_data"}; model tool calls use "name"
-                if "tool" in data and "name" not in data:
+                # The _DATA_INTENT shortcut marks its events (older builds: "tool" without "name")
+                if data.get("shortcut") or ("tool" in data and "name" not in data):
                     res.routed_to_sql_shortcut = True
                 name = data.get("name") or data.get("tool")
                 if name and name not in tools_used:
@@ -60,7 +63,7 @@ async def run_case(case: EvalCase, ctx: EvalContext) -> CaseResult:
             elif kind == "error":
                 res.error = str(data.get("message") or data)
     except Exception as exc:
-        res.error = f"{type(exc).__name__}: {exc}"
+        res.error = friendly_error(exc, getattr(ctx.settings, "llm_model", ""))
     res.latency_s = round(time.perf_counter() - started, 2)
     res.answer = "".join(parts)
     res.tools_used = tools_used

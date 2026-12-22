@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Message, type Thread } from '@/lib/api'
+import { api, listDocuments, type Message, type Thread } from '@/lib/api'
 import { supabase } from '@/lib/supabase'
-import { streamChat } from '@/lib/sse'
+import { streamChat, type ChatOptions } from '@/lib/sse'
 import ThreadList from '@/components/ThreadList'
 import MessageList, { type UiMessage } from '@/components/MessageList'
 import ChatInput from '@/components/ChatInput'
@@ -13,14 +13,20 @@ export default function Chat() {
   const [messages, setMessages] = useState<UiMessage[]>([])
   const [streaming, setStreaming] = useState(false)
   const [searching, setSearching] = useState(false)
+  const [searchTool, setSearchTool] = useState<string>('search_documents')
   const [searchFilters, setSearchFilters] = useState<Record<string, unknown>>({})
   const [error, setError] = useState<string | null>(null)
+  const [filenames, setFilenames] = useState<string[]>([])
   const justCreated = useRef<string | null>(null)
 
   const loadThreads = useCallback(async () => setThreads(await api<Thread[]>('/api/threads')), [])
 
   useEffect(() => {
     loadThreads().catch((e) => setError(String(e)))
+    // Module 7: the "check a specific document" picker lists the user's ready documents
+    listDocuments()
+      .then((docs) => setFilenames(docs.filter((d) => d.status === 'completed').map((d) => d.filename).sort()))
+      .catch(() => setFilenames([]))
     const saved = localStorage.getItem('activeThreadId')
     if (saved) setActiveId(saved)
   }, [loadThreads])
@@ -40,22 +46,28 @@ export default function Chat() {
       .then((rows) =>
         setMessages(rows.map((m) => ({ id: m.id, role: m.role, content: m.content }))),
       )
-      .catch((e) => setError(String(e)))
+      .catch((e) => {
+        // The remembered thread was deleted (e.g. in another tab): start fresh instead of erroring
+        if ((e as { status?: number })?.status === 404) setActiveId(null)
+        else setError(String(e))
+      })
   }, [activeId])
 
-  async function send(text: string, redact = false) {
+  async function send(text: string, redact = false, opts: ChatOptions = {}) {
     setError(null)
     setStreaming(true)
     const assistantId = crypto.randomUUID()
+    // Follow-up steps resend the original question; the bubble says where it is being searched
+    const label = opts.onlyFilename ? `🔎 In ${opts.onlyFilename}: ${text}` : opts.allowWeb ? `🌐 Web: ${text}` : text
     setMessages((m) => [
-      ...m,
-      { id: crypto.randomUUID(), role: 'user', content: text },
-      { id: assistantId, role: 'assistant', content: '', redacted: redact },
+      ...m.map((x) => (x.next ? { ...x, next: undefined } : x)), // older offers are answered now
+      { id: crypto.randomUUID(), role: 'user', content: label },
+      { id: assistantId, role: 'assistant', content: '', redacted: redact, question: text },
     ])
     const patch = (fn: (m: UiMessage) => UiMessage) =>
       setMessages((all) => all.map((m) => (m.id === assistantId ? fn(m) : m)))
     try {
-      for await (const ev of streamChat(text, activeId, redact)) {
+      for await (const ev of streamChat(text, activeId, redact, opts)) {
         if (ev.event === 'thread') {
           justCreated.current = ev.data.thread_id
           setActiveId(ev.data.thread_id)
@@ -63,10 +75,14 @@ export default function Chat() {
           patch((m) => ({ ...m, content: m.content + ev.data.text }))
         } else if (ev.event === 'tool_call') {
           setSearching(ev.data.status === 'searching')
-          if (ev.data.status === 'searching') setSearchFilters(ev.data.filters ?? {})
+          if (ev.data.status === 'searching') {
+            setSearchTool(ev.data.name || 'search_documents')
+            setSearchFilters(ev.data.filters ?? {})
+          }
         } else if (ev.event === 'done') {
           const sources = ev.data.sources ?? []
-          if (sources.length) patch((m) => ({ ...m, sources }))
+          const next = ev.data.next
+          if (sources.length || next) patch((m) => ({ ...m, sources, next }))
         } else if (ev.event === 'error') {
           setError(ev.data.message)
         }
@@ -103,7 +119,16 @@ export default function Chat() {
         onLogout={() => supabase.auth.signOut()}
       />
       <main className="flex min-w-0 flex-1 flex-col">
-        <MessageList messages={messages} searching={searching} searchFilters={searchFilters} />
+        <MessageList
+          messages={messages}
+          searching={searching}
+          searchTool={searchTool}
+          searchFilters={searchFilters}
+          filenames={filenames}
+          busy={streaming}
+          onFollowUp={(question, opts) => send(question, localStorage.getItem('redactChat') === 'true', opts)}
+          onSetNext={(id, next) => setMessages((all) => all.map((m) => (m.id === id ? { ...m, next } : m)))}
+        />
         {error && <p role="alert" className="mx-auto w-full max-w-3xl px-4 text-sm text-red-600">{error}</p>}
         <ChatInput disabled={streaming} onSend={send} />
       </main>

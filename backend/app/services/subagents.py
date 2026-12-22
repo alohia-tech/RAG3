@@ -26,8 +26,10 @@ from app.services.retrieval import SearchFilters
 log = logging.getLogger(__name__)
 
 _DECOMPOSE_SYSTEM = (
-    "You are a search query planner. Given a user question, generate {n} focused and "
-    "diverse search sub-queries that together cover the question from different angles. "
+    "You are a search query planner for the user's own uploaded documents. Given a user question, "
+    "generate {n} short search sub-queries that rephrase it or cover its parts. Stay on the "
+    "question's own terms: don't add outside topics (laws, tax rules, other companies, general "
+    "industry practice) that the question doesn't mention. "
     'Return ONLY a JSON object with a single key "queries" containing an array of strings. '
     "No explanations. Example: {{\"queries\": [\"sub-query 1\", \"sub-query 2\"]}}"
 )
@@ -39,14 +41,17 @@ async def decompose_query(
     query: str,
     n: int = 3,
 ) -> list[str]:
-    """Ask the LLM to split query into n focused sub-queries. Falls back to [query] on error."""
+    """Return n sub-queries: the original query first, then n-1 from the LLM. Keeping the original
+    means a planner that drifts off topic can't make the search miss the obvious match (seen live
+    with gemini-3.1-flash-lite: "carried-over PTO deadline" -> "IRS rules on PTO ..."). Falls
+    back to [query] on error."""
     if n <= 1:
         return [query]
     try:
         resp = await client.chat.completions.create(
             model=model,
             messages=[
-                {"role": "system", "content": _DECOMPOSE_SYSTEM.format(n=n)},
+                {"role": "system", "content": _DECOMPOSE_SYSTEM.format(n=n - 1)},
                 {"role": "user", "content": query},
             ],
             response_format={"type": "json_object"},
@@ -55,8 +60,11 @@ async def decompose_query(
         content = resp.choices[0].message.content or ""
         data = json.loads(content)
         queries = data.get("queries") or data.get("sub_queries") or []
-        queries = [str(q).strip() for q in queries if str(q).strip()]
-        return queries[:n] if queries else [query]
+        out = [query.strip()]
+        for q in (str(q).strip() for q in queries):
+            if q and q.lower() not in {o.lower() for o in out}:
+                out.append(q)
+        return out[:n]
     except Exception as exc:
         log.warning("Query decomposition failed (%s), falling back to original query", exc)
         return [query]

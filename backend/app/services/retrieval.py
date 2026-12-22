@@ -111,9 +111,14 @@ def hybrid_rpc(db: Client, params: dict) -> list[dict]:
     return db.rpc("hybrid_search_chunks", params).execute().data or []
 
 
+RERANK_TIMEOUT_S = 15.0
+
+
 @lru_cache(maxsize=4)
 def _cohere_client(api_key: str):
-    return cohere.ClientV2(api_key=api_key)
+    # SDK default timeout is 300 s; a throttled trial key would stall the chat. On timeout
+    # _rerank falls back to the RRF order.
+    return cohere.ClientV2(api_key=api_key, timeout=RERANK_TIMEOUT_S)
 
 
 def _rerank(chunks: list[dict], query: str, settings: Settings) -> list[dict]:

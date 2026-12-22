@@ -44,5 +44,7 @@ def build_turn_tools(db: Client, settings: Settings, user_id: str, *, web: bool 
         vocabulary=load_vocabulary(db, user_id),
         search=lambda q, f=None: retrieval.search(db, settings, q, f),
         sql_query=lambda s: sql_tool.run_query(db, s),
-        web_search=(lambda q: web_search_svc.search_web(q, settings)) if web else None,
+        # None when not configured: the chat then says web search is unavailable (Module 7)
+        web_search=(lambda q: web_search_svc.search_web(q, settings))
+        if web and getattr(settings, "tavily_api_key", "") else None,
     )

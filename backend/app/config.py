@@ -45,9 +45,11 @@ class Settings(BaseSettings):
     reranker_api_key: str = ""
     reranker_model: str = "rerank-v3.5"
     reranker_top_n: int = 5
-    # Drop reranked hits below this. 0.3 calibrated for rerank-v3.5 on 2026-12-22
-    # (lowest answer chunk 0.40; empties 3 of 7 off-topic questions). 0.0 = keep all.
-    reranker_min_score: float = 0.3
+    # Drop reranked hits below this (noise only). Was 0.3, but on the ~5,000-char handbook chunks the
+    # real answer to "deadline for carried-over PTO?" scores 0.235 while the off-topic dental
+    # question scores 0.317: no floor separates them. Relevance is left to the answer step; the
+    # Module 7 not-found check still offers the next step. 0.0 = keep all.
+    reranker_min_score: float = 0.1
 
     tavily_api_key: str = ""
 

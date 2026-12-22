@@ -87,6 +87,27 @@ This project is fully built and tested. All modules are implemented and verified
 - ⚠️ Found during validation: RLS is off on documents/chunks/threads/messages (pre-existing);
   fix ready in `supabase/migrations/0010_restore_rls.sql`, not yet applied
 
+### ✅ Module 7: Additional Tools [COMPLETE, live verified; eval run pending] — plan 7
+- Text-to-SQL (`query_data`) made safe:
+  - `sql_tool.validate` checks the query in Python;
+  - the `run_user_query` RPC (migration 0011) re-checks the text, runs an EXPLAIN relation check (documents
+    only), scopes `documents` to the caller's rows with a CTE, and adds a 3 s timeout, read-only and a 50-row cap.
+- Step-by-step fallback when documents lack the answer:
+  1. "not in your documents" + a document picker;
+  2. search that one document;
+  3. "Search the web?" (Tavily), only after the user agrees by button or a typed "yes".
+- Attribution: document names, "Your document library" for SQL, clickable URLs for web; per-tool status
+  indicator in chat.
+- Unit tests: `test_sql_tool.py`, `test_web_search.py`, `test_tool_flow.py`.
+- **Status:** the fallback flow is verified live (2026-12-22).
+  - 0011 applied; the safe SQL RPC was verified live: own rows only, other tables / schema names / `pg_*`
+    rejected, 50-row cap.
+  - `TAVILY_API_KEY` set. Library question and the full doc → one document → web flow verified in the browser
+    with `gemini-3.1-flash-lite`: clickable URL sources; "No thanks" sends nothing.
+  - Friendly chat errors for quota (429), overload (5xx) and timeouts; 60 s LLM timeout; 15 s rerank timeout.
+  - Never shows a blank answer after a failed search.
+  - Not run yet: the 26-sample eval with web off.
+
 ### ✅ Module 8: Parallel Sub-Agents [COMPLETE]
 - Query decomposition into N sub-queries
 - Parallel batch embedding
@@ -108,6 +129,17 @@ This project is fully built and tested. All modules are implemented and verified
     65% accuracy and 14% abstention recall after Module 6.
 - [ ] Plan 11: PNG/JPEG uploads with OCR. [.agent/plans/11.image-uploads-ocr.md](.agent/plans/11.image-uploads-ocr.md), written, not built.
 - [ ] Apply `supabase/migrations/0010_restore_rls.sql` in Supabase (see Module 6 note).
+- [ ] Module 7: run the 26-sample eval with web off (~150–200 model calls) and compare with the last run.
+- [ ] Move the chat model from Gemini to a local model: Ollama with Mistral (added 2026-12-22, not planned yet).
+  - Ollama serves an OpenAI-compatible API, so it should be a `.env` change: `LLM_BASE_URL=http://localhost:11434/v1`,
+    `LLM_MODEL=mistral`, any non-empty `LLM_API_KEY`, and clear or replace `SUBAGENT_MODEL`
+    (currently `gemini-3.1-flash-lite`).
+  - Check first: this machine has 7.2 GB RAM, which is tight for a 7B model next to the backend. Also check that
+    tool calling and JSON mode work on the chosen Mistral build.
+  - Decide on embeddings: they stay on Gemini (`gemini-embedding-001`, 768 dims) unless re-embedded. Moving them local
+    too means re-embedding every chunk, and a migration if the new model isn't 768-dimensional.
+  - Validate: run `python -m evals.run_eval`, then `python -m evals.compare_runs 20261222T085300Z <new run>`
+    against today's Gemini run.
 
 ---
 

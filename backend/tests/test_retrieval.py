@@ -99,7 +99,7 @@ class FakeCohere:
     instances = 0
 
     class ClientV2:
-        def __init__(self, api_key):
+        def __init__(self, api_key, **kwargs):
             FakeCohere.instances += 1
             self.fail = api_key == "bad"
 
@@ -240,7 +240,7 @@ def test_parallel_search_reranks_once_with_original_query(monkeypatch):
 
     class OneCallCohere:
         class ClientV2:
-            def __init__(self, api_key):
+            def __init__(self, api_key, **kwargs):
                 pass
 
             def rerank(self, model, query, documents, top_n):

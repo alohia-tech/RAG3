@@ -32,6 +32,9 @@ class ChatRequest(BaseModel):
     thread_id: UUID | None = None
     message: str = Field(min_length=1, max_length=20000)
     redact: bool = False  # plan 10: redact identifiers and known names in the answer
+    # Module 7 fallback steps: search only this one document / the user agreed to a web search
+    only_filename: str | None = Field(default=None, max_length=500)
+    allow_web: bool = False
 
 
 class DocumentOut(BaseModel):
