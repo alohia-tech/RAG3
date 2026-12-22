@@ -44,7 +44,12 @@ def process_document(
         _set(db, document_id, status="processing", error=None)
         print(f"[INGESTION-PROCESSING] Status updated", flush=True)
 
-        text = extract_text(filename, data)
+        text = extract_text(
+            filename, data,
+            use_docling=settings.use_docling,
+            ocr=settings.ocr_enabled,
+            ocr_max_pages=settings.ocr_max_pages,
+        )
         chunks = chunk_text(text)
         if not chunks:
             raise ValueError("File contains no text")

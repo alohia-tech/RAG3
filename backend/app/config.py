@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     retrieval_top_k: int = 5
     retrieval_min_similarity: float = 0.5
 
+    # Module 5: Docling (PyTorch layout/OCR models) for PDF/DOCX/HTML. Off by default:
+    # it can use several GB of RAM per document. Falls back to lightweight parsers on failure.
+    use_docling: bool = False
+
+    # Plan 9: OCR for scanned PDF pages (RapidOCR + onnxruntime, offline). ~3 s per page.
+    ocr_enabled: bool = True
+    ocr_max_pages: int = 50
+
     reranker_enabled: bool = False
     reranker_api_key: str = ""
     reranker_model: str = "rerank-v3.5"

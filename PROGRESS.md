@@ -41,10 +41,12 @@ This project is fully built and tested. All modules are implemented and verified
 - **Status:** Live verified ✓ (re-verified 2026-12-21 after wiring endpoints + UI into the mounted router/page)
 
 ### ✅ Module 5: Multi-Format Support [COMPLETE]
-- Docling parser for PDF, DOCX, HTML, TXT, MD
-- Markdown output format
-- HTML upload support
-- **Status:** Live verified ✓
+- PDF, DOCX, HTML, TXT, MD extracted as Markdown (headings, lists, tables kept)
+- Lightweight parsers by default (pypdf, python-docx, BeautifulSoup); Docling opt-in via `USE_DOCLING=true`, with fallback
+- Markdown-aware chunking (tables never split mid-row); PDF running headers removed
+- Scanned PDF pages OCR'd offline (RapidOCR + onnxruntime), `OCR_ENABLED` / `OCR_MAX_PAGES` — plan 9
+- Unit tests: `backend/tests/test_extract.py`
+- **Status:** Live verified ✓ (rebuilt 2026-12-21)
 
 ### ✅ Module 6: Hybrid Search + Reranking [COMPLETE]
 - BM25 keyword search (tsvector + GIN)
